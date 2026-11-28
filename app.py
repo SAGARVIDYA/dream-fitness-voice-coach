@@ -31,7 +31,7 @@ with gr.Blocks(title="Dream Fitness Voice Studio") as demo:
                 scale=3,
             )
             coach_select = gr.Dropdown(
-                choices=[v.id for v in voice_manager.get_all_voices()],
+                choices=[v.id for v in voice_manager.list_voices()],
                 value="mary_en",
                 label="Select Coach",
                 scale=1,
