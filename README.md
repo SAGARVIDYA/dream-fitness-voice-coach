@@ -1,3 +1,13 @@
+---
+title: Dream Fitness Voice Coach
+emoji: 🏋️
+colorFrom: red
+colorTo: gray
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Dream Fitness Anna Nagar — Bilingual AI Voice Coach & Speech Studio
 
 Production-grade bilingual Text-to-Speech (TTS) and interactive fitness coaching system powered by **Indic Parler-TTS (44.1 kHz)**. Features 10 curated voice personas (Tamil and Indian English), OpenAI-compatible API serving, real-time waveform visualizers, instant SHA-256 disk caching, and browser Web Speech API voice input.

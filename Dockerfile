@@ -5,6 +5,7 @@ FROM python:3.11-slim
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    LAZY_LOAD=1 \
     PORT=7860
 
 # Install system audio and git dependencies
