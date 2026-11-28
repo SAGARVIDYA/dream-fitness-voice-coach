@@ -1,0 +1,61 @@
+"""
+app.py - Root Entrypoint for Hugging Face Spaces (Gradio SDK)
+
+Mounts a Gradio interface alongside the full custom FastAPI Dream Fitness
+Web Studio UI and OpenAI-compatible API routes.
+"""
+
+import os
+import gradio as gr
+import uvicorn
+
+from app.main import app as fastapi_app
+from app.coach import get_coach_response
+from app.voices import voice_manager
+
+# Minimal Gradio interface mounted at /gradio
+with gr.Blocks(title="Dream Fitness Voice Studio") as demo:
+    gr.Markdown("# 🏋️ Dream Fitness Anna Nagar — AI Voice Coach")
+    gr.Markdown(
+        "Welcome to the bilingual voice coaching studio! "
+        "You can access the full interactive 3D Web Studio UI with real-time waveform visualizers and Web Speech voice input at **[/](/)**.\n\n"
+        "Use this quick Gradio interface below to ask coach questions or test responses."
+    )
+
+    with gr.Tab("💬 Ask Coach (Q&A)"):
+        with gr.Row():
+            q_input = gr.Textbox(
+                label="Ask your question (Tamil, English, or Tanglish)",
+                placeholder="e.g. today workout, biceps tip, protein diet...",
+                lines=2,
+                scale=3,
+            )
+            coach_select = gr.Dropdown(
+                choices=[v.id for v in voice_manager.get_all_voices()],
+                value="mary_en",
+                label="Select Coach",
+                scale=1,
+            )
+        ask_btn = gr.Button("Get Coach Advice", variant="primary")
+        ans_output = gr.Textbox(label="Coach Answer", lines=2)
+
+        def handle_ask(q, voice):
+            if not q or not q.strip():
+                return "Please enter a question for the coach."
+            res = get_coach_response(q, voice)
+            return f"[{res['coach_name']} - {res['role']}]: {res['answer']}"
+
+        ask_btn.click(fn=handle_ask, inputs=[q_input, coach_select], outputs=ans_output)
+
+    with gr.Tab("🔗 Full Studio UI"):
+        gr.Markdown(
+            "### 👉 [Click here to open the Full 3D Interactive Web UI](/) with live waveform visualizer, particle canvas, and Web Speech voice recognition!"
+        )
+
+# Mount Gradio wrapper onto FastAPI at /gradio
+# Full custom HTML/CSS/JS UI remains at / and all /v1/* API endpoints remain untouched
+app = gr.mount_gradio_app(fastapi_app, demo, path="/gradio")
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 7860))
+    uvicorn.run(app, host="0.0.0.0", port=port, timeout_keep_alive=300)
