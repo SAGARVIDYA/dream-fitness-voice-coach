@@ -1,0 +1,49 @@
+# Python virtual environments & bytecode
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.ipynb_checkpoints/
+
+# Secrets and environment variables
+.env
+.env.*
+!.env.example
+*.token
+*token*.txt
+kaggle.json
+.kaggle/
+
+# Audio files (strict rule: never commit raw or processed audio)
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.aac
+*.opus
+data/raw/
+data/processed/
+data/interim/
+data/tokens/
+
+# Model checkpoints and weights
+checkpoints/
+models/
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.onnx
+*.ckpt
+
+# Output logs and caches
+logs/
+*.log
+.cache/
+.pytest_cache/
+tmp/
+outputs/
+scratch/

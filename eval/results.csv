@@ -1,0 +1,2 @@
+id,type,category,lang,voice,ground_truth,hypothesis,duration_s,latency_s,rtf,wer,cer,primary_error,wav_path
+edge_en_numbers,Edge Case,Numbers & Metrics,en,Mary,Complete 15 repetitions with 20 kg weights in your 3rd set.,Complete reach repetitions with the KZ weights in your,3.23,44.25,13.71,0.4545,0.2931,0.4545,eval\eval_audio\edge_en_numbers.wav

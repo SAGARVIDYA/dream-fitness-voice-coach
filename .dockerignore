@@ -1,0 +1,15 @@
+data/
+outputs/*.zip
+outputs/kaggle_train_download/
+*.wav
+*.mp3
+*.flac
+.venv/
+.git/
+.githooks/
+.kaggle/
+__pycache__/
+*.pyc
+.pytest_cache/
+eval/eval_audio/
+tmp/

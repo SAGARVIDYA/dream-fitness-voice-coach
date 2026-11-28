@@ -1,0 +1,20 @@
+#!/usr/bin/env sh
+# Pre-commit hook: block commits containing files larger than 5 MB
+
+MAX_BYTES=$((5 * 1024 * 1024)) # 5MB limit
+EXIT_CODE=0
+
+# Loop through all files staged for commit
+for file in $(git diff --cached --name-only --diff-filter=ACM); do
+    if [ -f "$file" ]; then
+        # Check file size (works across POSIX and Windows Git Bash)
+        size=$(wc -c < "$file" 2>/dev/null || stat -c %s "$file" 2>/dev/null)
+        if [ "$size" -gt "$MAX_BYTES" ]; then
+            echo "ERROR: File '$file' is $(($size / 1024 / 1024)) MB, exceeding the 5 MB limit." >&2
+            echo "Audio, checkpoints, and large datasets must never be committed to Git." >&2
+            EXIT_CODE=1
+        fi
+    fi
+done
+
+exit $EXIT_CODE

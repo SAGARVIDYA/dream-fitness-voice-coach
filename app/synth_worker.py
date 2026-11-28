@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""
+app/synth_worker.py - Decoupled TTS Worker Subprocess
+
+Executed as an isolated subprocess by app/engine.py:
+1. Loads fine-tuned Indic Parler-TTS into isolated process memory.
+2. Applies text normalization and intelligent sentence chunking.
+3. Generates high-fidelity 44.1 kHz audio with dynamic token scaling.
+4. Serializes output to WAV file on disk.
+5. Emits execution metrics as JSON and immediately terminates,
+   releasing 100% of memory and commit charge back to Windows OS.
+"""
+
+import os
+_cpu_threads = str(min(os.cpu_count() or 4, 8))
+os.environ["OPENBLAS_NUM_THREADS"] = _cpu_threads
+os.environ["MKL_NUM_THREADS"] = _cpu_threads
+os.environ["OMP_NUM_THREADS"] = _cpu_threads
+
+import argparse
+import gc
+import json
+import sys
+import time
+from typing import List
+
+# Ensure repository root is on sys.path
+_repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _repo_root not in sys.path:
+    sys.path.insert(0, _repo_root)
+
+# Force UTF-8 encoding for standard streams on Windows
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", line_buffering=True)
+
+import numpy as np
+import soundfile as sf
+import torch
+
+from app.text_norm import chunk_text, normalize_text
+from app.voices import VoiceProfile, voice_manager
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Indic Parler-TTS Worker Subprocess")
+    parser.add_argument("--text", type=str, required=True, help="Input text to synthesize")
+    parser.add_argument("--voice", type=str, default="mary_en", help="Voice persona ID or alias")
+    parser.add_argument("--speed", type=float, default=1.0, help="Speech speed multiplier (0.5 to 2.0)")
+    parser.add_argument("--out", type=str, required=True, help="Target output .wav file path")
+    parser.add_argument("--model_path", type=str, default=None, help="Path to best_model directory")
+    parser.add_argument("--max_words_per_chunk", type=int, default=24, help="Max words per sentence chunk")
+    parser.add_argument("--threads", type=int, default=6, help="PyTorch CPU intra-op thread count")
+    return parser.parse_args()
+
+
+def main():
+    try:
+        _run_worker()
+    except Exception as e:
+        import traceback
+        err_msg = traceback.format_exc()
+        print(f"WORKER_ERROR:\n{err_msg}", file=sys.stderr)
+        print(f"WORKER_ERROR:\n{err_msg}", file=sys.stdout)
+        sys.exit(1)
+
+
+def _run_worker():
+    args = parse_args()
+    t_start = time.time()
+
+    # Utilize all available CPU threads for accelerated matrix operations
+    torch.set_num_threads(min(args.threads, os.cpu_count() or 4))
+
+    model_path = args.model_path or os.environ.get("MODEL_PATH") or os.environ.get("MODEL_DIR") or "outputs/best_model"
+    if not os.path.exists(model_path) and not ("/" in model_path and not model_path.startswith(".")):
+        model_path = "ai4bharat/indic-parler-tts"
+    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+
+    # 1. Resolve Voice Profile
+    print("[Worker] Resolving voice profile...")
+    vp: VoiceProfile = voice_manager.resolve_voice(args.voice, text=args.text)
+
+    # 2. Text Normalization
+    print("[Worker] Normalizing text...")
+    clean_text = normalize_text(args.text, lang=vp.lang)
+
+    # 3. Sentence Chunking
+    chunks = chunk_text(clean_text, max_words=args.max_words_per_chunk)
+    if not chunks:
+        chunks = [clean_text]
+    print(f"[Worker] Chunks to process: {len(chunks)}")
+
+    # 4. Load Tokenizers FIRST (before model allocations to prevent SentencePiece OOM)
+    print("[Worker] Loading tokenizers...")
+    from transformers import AutoTokenizer
+    desc_tok_path = (
+        os.path.join(model_path, "desc_tokenizer")
+        if os.path.exists(os.path.join(model_path, "desc_tokenizer"))
+        else ("outputs/desc_tokenizer" if os.path.exists("outputs/desc_tokenizer") else "google/flan-t5-large")
+    )
+    indic_tok_path = (
+        model_path
+        if os.path.exists(os.path.join(model_path, "tokenizer.json"))
+        else ("outputs/indic_tokenizer" if os.path.exists("outputs/indic_tokenizer") else "ai4bharat/indic-parler-tts")
+    )
+    desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path)
+    prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path)
+    print(f"[Worker] Tokenizers loaded from local storage (Prompt vocab: {prompt_tokenizer.vocab_size:,}).")
+
+    # 5. Load Model with Safe Memory Configuration
+    print("[Worker] Loading model...")
+    from parler_tts import ParlerTTSForConditionalGeneration
+
+    model = ParlerTTSForConditionalGeneration.from_pretrained(
+        model_path,
+        torch_dtype=torch.bfloat16,
+        use_safetensors=False,
+        low_cpu_mem_usage=True,
+    )
+    model.to(device)
+    model.eval()
+    print("[Worker] Model loaded successfully.")
+
+    sampling_rate = getattr(model.config, "sampling_rate", 44100)
+
+    # 6. Build Description Prompt with Cadence Adjustment
+    desc = vp.description
+    if args.speed > 1.15:
+        desc = desc + " Delivered at a brisk, energetic pace."
+    elif args.speed < 0.85:
+        desc = desc + " Delivered at a slow, deliberate pace."
+
+    d_enc = desc_tokenizer(desc, return_tensors="pt").to(device)
+    print("[Worker] Description prompt encoded.")
+
+    # 7. Synthesize Chunks Sequentially
+    audio_segments = []
+    silence_padding = np.zeros(int(0.12 * sampling_rate), dtype=np.float32)
+
+    for chunk_idx, chunk in enumerate(chunks):
+        print(f"[Worker] Processing chunk {chunk_idx + 1}/{len(chunks)}: '{chunk}'")
+        p_enc = prompt_tokenizer(chunk, return_tensors="pt").to(device)
+
+        is_tamil = vp.lang == "ta" or any("\u0B80" <= c <= "\u0BFF" for c in chunk)
+        frames_per_word = 60 if is_tamil else 36
+        min_cap = 240 if is_tamil else 180
+        max_cap = 720 if is_tamil else 640
+        dyn_max = min(max(len(chunk.split()) * frames_per_word + 180, min_cap), max_cap)
+
+        if vp.seed:
+            torch.manual_seed(vp.seed + chunk_idx)
+
+        print(f"[Worker] Starting model.generate (max_tokens={dyn_max})...")
+        with torch.no_grad():
+            gen = model.generate(
+                input_ids=d_enc.input_ids,
+                attention_mask=d_enc.attention_mask,
+                prompt_input_ids=p_enc.input_ids,
+                prompt_attention_mask=p_enc.attention_mask,
+                do_sample=True,
+                temperature=0.7,
+                min_new_tokens=10,
+                max_new_tokens=dyn_max,
+                pad_token_id=1024,
+                eos_token_id=1024,
+            )
+        print("[Worker] Generation complete.")
+
+        segment = gen.to(torch.float32).cpu().numpy().squeeze().astype(np.float32)
+        if segment.ndim > 1:
+            segment = segment.flatten()
+
+        audio_segments.append(segment)
+        if chunk_idx < len(chunks) - 1:
+            audio_segments.append(silence_padding)
+
+        del gen, p_enc
+        gc.collect()
+
+    # Free model from memory before final processing
+    del model, desc_tokenizer, prompt_tokenizer, d_enc
+    gc.collect()
+
+    # 7. Concatenate & Save WAV
+    full_audio = np.concatenate(audio_segments) if len(audio_segments) > 1 else audio_segments[0]
+    
+    # Peak normalize to -0.5 dB (0.95 peak) for clear, loud acoustics
+    max_amp = float(np.max(np.abs(full_audio))) if len(full_audio) > 0 else 0.0
+    if max_amp > 1e-5:
+        full_audio = (full_audio / max_amp) * 0.95
+        
+    duration_s = float(len(full_audio)) / float(sampling_rate)
+    latency_s = time.time() - t_start
+    rtf = latency_s / duration_s if duration_s > 0 else 0.0
+
+    out_dir = os.path.dirname(os.path.abspath(args.out))
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+
+    sf.write(args.out, full_audio, sampling_rate, format="WAV", subtype="PCM_16")
+
+    # 8. Clean up and emit JSON metrics
+    metrics = {
+        "status": "ok",
+        "duration_s": round(duration_s, 2),
+        "latency_s": round(latency_s, 2),
+        "rtf": round(rtf, 2),
+        "sampling_rate": sampling_rate,
+        "voice_id": vp.id,
+        "voice_name": vp.name,
+        "lang": vp.lang,
+        "chunks_count": len(chunks),
+    }
+
+    # Print designated marker line for parent process parsing
+    print(f"METRICS_JSON:{json.dumps(metrics)}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,19 @@
+{
+  "id": "vidyasagar7778878/run-parler-pilot-from-vs-code",
+  "title": "run parler_pilot from vs code",
+  "code_file": "parler_train.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [
+    "vidyasagar7778878/indic-parler-tts-tokens",
+    "vidyasagar7778878/indic-parler-tts-clean-subset"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
