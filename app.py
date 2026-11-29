@@ -1,82 +1,185 @@
 """
-app.py - Root Entrypoint for Hugging Face Spaces (Gradio SDK)
+app.py - Standalone Gradio Web Application for Hugging Face Spaces (ZeroGPU)
 
-Mounts a Gradio interface alongside the full custom FastAPI Dream Fitness
-Web Studio UI and OpenAI-compatible API routes.
+Powered by Indic Parler-TTS (44.1 kHz).
+Provides interactive voice coach Q&A and bilingual text-to-speech synthesis
+across 10 curated Indian English and Tamil personas.
 """
 
 import os
-
-# Hugging Face Spaces reserves 7861 for its internal proxy/SSR router.
-# Enforce port 7860 and prevent any fallback or probe to 7861.
-if os.environ.get("PORT") == "7861":
-    os.environ["PORT"] = "7860"
-os.environ["GRADIO_SERVER_PORT"] = "7860"
-os.environ["GRADIO_NUM_PORTS"] = "1"
-
+import tempfile
 import gradio as gr
-import uvicorn
 
-from app.main import app as fastapi_app
+# Hugging Face ZeroGPU decorator with local fallback
+try:
+    import spaces
+    gpu_decorator = spaces.GPU(duration=60)
+except (ImportError, AttributeError):
+    def gpu_decorator(fn):
+        return fn
+
 from app.coach import get_coach_response
-from app.voices import voice_manager
+from app.services.tts import tts_service
+from app.services.voices import voice_manager
 
-# Minimal Gradio interface mounted at /gradio
-with gr.Blocks(title="Dream Fitness Voice Studio") as demo:
+# Ensure cache directory exists
+CACHE_DIR = os.environ.get("TTS_CACHE_DIR", "outputs/tts_cache")
+os.makedirs(CACHE_DIR, exist_ok=True)
+
+# Voice profiles list
+VOICE_IDS = [v.id for v in voice_manager.list_voices()]
+DEFAULT_VOICE = "mary_en"
+
+
+@gpu_decorator
+def generate_speech(text: str, voice_id: str, speed: float = 1.0):
+    """Synthesizes speech from text using the selected voice persona."""
+    if not text or not text.strip():
+        return None, "Please provide text to synthesize."
+
+    try:
+        wav_bytes, duration_s, rtf, is_cached = tts_service.synthesize(
+            text=text.strip(),
+            voice_id=voice_id,
+            speed=float(speed),
+            normalize=True,
+        )
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".wav", dir=CACHE_DIR) as tmp:
+            tmp.write(wav_bytes)
+            tmp_path = tmp.name
+
+        status_msg = f"Generated {duration_s:.1f}s audio (RTF: {rtf:.2f}x, Cache: {'HIT' if is_cached else 'MISS'})"
+        return tmp_path, status_msg
+    except Exception as e:
+        return None, f"Synthesis error: {str(e)}"
+
+
+@gpu_decorator
+def ask_coach_and_speak(question: str, voice_id: str, speed: float = 1.0):
+    """Answers a fitness question and synthesizes the response in the coach's voice."""
+    if not question or not question.strip():
+        return "Please ask a question for the coach.", None, ""
+
+    try:
+        coach_res = get_coach_response(question.strip(), voice_id)
+        answer_text = coach_res["answer"]
+        coach_name = coach_res["coach_name"]
+        role = coach_res["role"]
+        display_text = f"[{coach_name} — {role}]: {answer_text}"
+
+        wav_bytes, duration_s, rtf, is_cached = tts_service.synthesize(
+            text=answer_text,
+            voice_id=voice_id,
+            speed=float(speed),
+            normalize=True,
+        )
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".wav", dir=CACHE_DIR) as tmp:
+            tmp.write(wav_bytes)
+            tmp_path = tmp.name
+
+        status_msg = f"Synthesized in {duration_s:.1f}s (Cache: {'HIT' if is_cached else 'MISS'})"
+        return display_text, tmp_path, status_msg
+    except Exception as e:
+        return f"Error: {str(e)}", None, f"Failed: {str(e)}"
+
+
+# Build Standalone Gradio UI
+with gr.Blocks(title="Dream Fitness Voice Coach") as demo:
     gr.Markdown("# 🏋️ Dream Fitness Anna Nagar — AI Voice Coach")
     gr.Markdown(
-        "Welcome to the bilingual voice coaching studio! "
-        "You can access the full interactive 3D Web Studio UI with real-time waveform visualizers and Web Speech voice input at **[/](/)**.\n\n"
-        "Use this quick Gradio interface below to ask coach questions or test responses."
+        "Interactive bilingual AI fitness coaching and text-to-speech studio powered by **Indic Parler-TTS (44.1 kHz)**. "
+        "Select from 10 curated Tamil and Indian English coaches to ask workout splits, diet advice, or generate natural speech."
     )
 
-    with gr.Tab("💬 Ask Coach (Q&A)"):
-        with gr.Row():
-            q_input = gr.Textbox(
-                label="Ask your question (Tamil, English, or Tanglish)",
-                placeholder="e.g. today workout, biceps tip, protein diet...",
-                lines=2,
-                scale=3,
+    with gr.Tabs():
+        with gr.TabItem("💬 Ask Coach (Q&A)"):
+            with gr.Row():
+                with gr.Column(scale=2):
+                    qa_input = gr.Textbox(
+                        label="Your Question (Tamil, English, or Tanglish)",
+                        placeholder="e.g. today workout, biceps tip, protein diet, timing, fees...",
+                        lines=3,
+                    )
+                    with gr.Row():
+                        qa_voice = gr.Dropdown(
+                            choices=VOICE_IDS,
+                            value=DEFAULT_VOICE,
+                            label="Select Coach Persona",
+                        )
+                        qa_speed = gr.Slider(
+                            minimum=0.7,
+                            maximum=1.4,
+                            value=1.0,
+                            step=0.05,
+                            label="Cadence / Speed",
+                        )
+                    qa_btn = gr.Button("Ask Coach & Speak", variant="primary")
+
+                with gr.Column(scale=2):
+                    qa_output_text = gr.Textbox(
+                        label="Coach Response",
+                        lines=3,
+                        interactive=False,
+                    )
+                    qa_output_audio = gr.Audio(
+                        label="Spoken Answer",
+                        type="filepath",
+                        autoplay=True,
+                    )
+                    qa_status = gr.Markdown("")
+
+            qa_btn.click(
+                fn=ask_coach_and_speak,
+                inputs=[qa_input, qa_voice, qa_speed],
+                outputs=[qa_output_text, qa_output_audio, qa_status],
             )
-            coach_select = gr.Dropdown(
-                choices=[v.id for v in voice_manager.list_voices()],
-                value="mary_en",
-                label="Select Coach",
-                scale=1,
+
+        with gr.TabItem("🎙️ Direct TTS Studio"):
+            with gr.Row():
+                with gr.Column(scale=2):
+                    tts_input = gr.Textbox(
+                        label="Text to Synthesize",
+                        placeholder="Enter English or Tamil text...",
+                        lines=3,
+                    )
+                    with gr.Row():
+                        tts_voice = gr.Dropdown(
+                            choices=VOICE_IDS,
+                            value=DEFAULT_VOICE,
+                            label="Select Voice",
+                        )
+                        tts_speed = gr.Slider(
+                            minimum=0.7,
+                            maximum=1.4,
+                            value=1.0,
+                            step=0.05,
+                            label="Speed",
+                        )
+                    tts_btn = gr.Button("Synthesize Audio", variant="primary")
+
+                with gr.Column(scale=2):
+                    tts_audio = gr.Audio(
+                        label="Generated Audio (44.1 kHz)",
+                        type="filepath",
+                    )
+                    tts_status = gr.Markdown("")
+
+            tts_btn.click(
+                fn=generate_speech,
+                inputs=[tts_input, tts_voice, tts_speed],
+                outputs=[tts_audio, tts_status],
             )
-        ask_btn = gr.Button("Get Coach Advice", variant="primary")
-        ans_output = gr.Textbox(label="Coach Answer", lines=2)
 
-        def handle_ask(q, voice):
-            if not q or not q.strip():
-                return "Please enter a question for the coach."
-            res = get_coach_response(q, voice)
-            return f"[{res['coach_name']} - {res['role']}]: {res['answer']}"
-
-        ask_btn.click(fn=handle_ask, inputs=[q_input, coach_select], outputs=ans_output)
-
-    with gr.Tab("🔗 Full Studio UI"):
-        gr.Markdown(
-            "### 👉 [Click here to open the Full 3D Interactive Web UI](/) with live waveform visualizer, particle canvas, and Web Speech voice recognition!"
-        )
-
-# Mount Gradio wrapper onto FastAPI at /gradio
-# Full custom HTML/CSS/JS UI remains at / and all /v1/* API endpoints remain untouched
-app = gr.mount_gradio_app(fastapi_app, demo, path="/gradio", server_port=7860)
-
-# Delete demo so Hugging Face Spaces runner serves the ASGI app directly
-# without attempting an unmounted demo.launch() probe on port 7861
-del demo
+        with gr.TabItem("👥 Voice Bank"):
+            voice_data = [
+                [v.id, v.name, v.lang.upper(), v.gender.capitalize(), v.role, v.style]
+                for v in voice_manager.list_voices()
+            ]
+            gr.Dataframe(
+                headers=["Voice ID", "Name", "Language", "Gender", "Role", "Style"],
+                value=voice_data,
+                interactive=False,
+            )
 
 if __name__ == "__main__":
-    # Support Hugging Face ZeroGPU broker startup hook if present
-    try:
-        from spaces import zero as _spaces_zero
-        if hasattr(_spaces_zero, "startup"):
-            _spaces_zero.startup()
-            print("[app] ZeroGPU startup report sent", flush=True)
-    except Exception:
-        pass
-
-    port = 7860
-    uvicorn.run(app, host="0.0.0.0", port=port, timeout_keep_alive=300)
+    demo.launch()
