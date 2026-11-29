@@ -9,6 +9,7 @@ Features:
 """
 
 import os
+os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
 _cpu_threads = str(min(os.cpu_count() or 4, 8))
 os.environ["OPENBLAS_NUM_THREADS"] = _cpu_threads
 os.environ["MKL_NUM_THREADS"] = _cpu_threads
@@ -201,7 +202,9 @@ class TTSEngine:
                 temp_out,
             ]
             print(f"[TTSEngine] Delegating to synth_worker subprocess for voice {vp.id}...")
-            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            sub_env = os.environ.copy()
+            sub_env["PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION"] = "python"
+            res = subprocess.run(cmd, env=sub_env, capture_output=True, text=True, encoding="utf-8", errors="replace")
             if res.returncode != 0 or not os.path.exists(temp_out):
                 raw_err = (res.stderr or res.stdout or "").strip()
                 err_lines = raw_err.splitlines()
