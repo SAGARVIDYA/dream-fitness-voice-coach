@@ -74,10 +74,19 @@ def ask_coach_and_speak(question: str, voice_id: str, speed: float = 1.0):
         return "Please ask a question for the coach.", None, "Please enter a question."
 
     try:
-        coach_res = get_coach_response(question.strip(), voice_id)
-        answer_text = coach_res.get("answer", "")
-        coach_name = coach_res.get("coach_name", "Coach")
-        role = coach_res.get("role", "Trainer")
+        # Look up coach profile to obtain language, name, and role
+        vp = voice_manager.get_voice(voice_id) or voice_manager.resolve_voice(voice_id)
+        lang = vp.lang if vp else ("ta" if "ta" in str(voice_id).lower() else "en")
+        coach_name = vp.name if vp else str(voice_id).split("_")[0].capitalize()
+        role = vp.role if vp else "Coach"
+
+        # Generate response matching language and persona
+        answer_text = get_coach_response(
+            question=question.strip(),
+            voice_id=voice_id,
+            lang=lang,
+            coach_name=coach_name,
+        )
         if not answer_text:
             answer_text = "Stay consistent with your workouts and proper nutrition to reach your fitness goals!"
         display_text = f"[{coach_name} — {role}]: {answer_text}"
