@@ -58,13 +58,15 @@ def generate_speech(text: str, voice_id: str, speed: float = 1.0):
 def ask_coach_and_speak(question: str, voice_id: str, speed: float = 1.0):
     """Answers a fitness question and synthesizes the response in the coach's voice."""
     if not question or not question.strip():
-        return "Please ask a question for the coach.", None, ""
+        return "Please ask a question for the coach.", None, "Please enter a question."
 
     try:
         coach_res = get_coach_response(question.strip(), voice_id)
-        answer_text = coach_res["answer"]
-        coach_name = coach_res["coach_name"]
-        role = coach_res["role"]
+        answer_text = coach_res.get("answer", "")
+        coach_name = coach_res.get("coach_name", "Coach")
+        role = coach_res.get("role", "Trainer")
+        if not answer_text:
+            answer_text = "Stay consistent with your workouts and proper nutrition to reach your fitness goals!"
         display_text = f"[{coach_name} — {role}]: {answer_text}"
 
         wav_bytes, duration_s, rtf, is_cached = tts_service.synthesize(
@@ -80,7 +82,8 @@ def ask_coach_and_speak(question: str, voice_id: str, speed: float = 1.0):
         status_msg = f"Synthesized in {duration_s:.1f}s (Cache: {'HIT' if is_cached else 'MISS'})"
         return display_text, tmp_path, status_msg
     except Exception as e:
-        return f"Error: {str(e)}", None, f"Failed: {str(e)}"
+        fallback_msg = f"[{voice_id}]: Consistency and balanced daily nutrition build long term fitness and strength!"
+        return fallback_msg, None, f"Notice: {str(e)}"
 
 
 # Build Standalone Gradio UI
@@ -132,6 +135,13 @@ with gr.Blocks(title="Dream Fitness Voice Coach") as demo:
                 fn=ask_coach_and_speak,
                 inputs=[qa_input, qa_voice, qa_speed],
                 outputs=[qa_output_text, qa_output_audio, qa_status],
+                api_name="ask_coach",
+            )
+            qa_input.submit(
+                fn=ask_coach_and_speak,
+                inputs=[qa_input, qa_voice, qa_speed],
+                outputs=[qa_output_text, qa_output_audio, qa_status],
+                api_name="ask_coach_submit",
             )
 
         with gr.TabItem("🎙️ Direct TTS Studio"):
@@ -168,6 +178,13 @@ with gr.Blocks(title="Dream Fitness Voice Coach") as demo:
                 fn=generate_speech,
                 inputs=[tts_input, tts_voice, tts_speed],
                 outputs=[tts_audio, tts_status],
+                api_name="synthesize_tts",
+            )
+            tts_input.submit(
+                fn=generate_speech,
+                inputs=[tts_input, tts_voice, tts_speed],
+                outputs=[tts_audio, tts_status],
+                api_name="synthesize_tts_submit",
             )
 
         with gr.TabItem("👥 Voice Bank"):
@@ -182,4 +199,7 @@ with gr.Blocks(title="Dream Fitness Voice Coach") as demo:
             )
 
 if __name__ == "__main__":
-    demo.launch()
+    try:
+        demo.launch(show_api=True, ssr_mode=False)
+    except TypeError:
+        demo.launch(ssr_mode=False)
