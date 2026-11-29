@@ -6,6 +6,11 @@ Web Studio UI and OpenAI-compatible API routes.
 """
 
 import os
+
+# Enforce Gradio port constraints: strictly port 7860, never probe 7861
+os.environ["GRADIO_SERVER_PORT"] = os.getenv("PORT", "7860")
+os.environ["GRADIO_NUM_PORTS"] = "1"
+
 import gradio as gr
 import uvicorn
 
@@ -56,6 +61,10 @@ with gr.Blocks(title="Dream Fitness Voice Studio") as demo:
 # Full custom HTML/CSS/JS UI remains at / and all /v1/* API endpoints remain untouched
 app = gr.mount_gradio_app(fastapi_app, demo, path="/gradio")
 
+# Delete demo so Hugging Face Spaces runner serves the ASGI app directly
+# without attempting an unmounted demo.launch() probe on port 7861
+del demo
+
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 7860))
+    port = int(os.getenv("PORT", 7860))
     uvicorn.run(app, host="0.0.0.0", port=port, timeout_keep_alive=300)
