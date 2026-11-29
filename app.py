@@ -69,7 +69,14 @@ app = gr.mount_gradio_app(fastapi_app, demo, path="/gradio", server_port=7860)
 del demo
 
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", 7860))
-    if port == 7861:
-        port = 7860
+    # Support Hugging Face ZeroGPU broker startup hook if present
+    try:
+        from spaces import zero as _spaces_zero
+        if hasattr(_spaces_zero, "startup"):
+            _spaces_zero.startup()
+            print("[app] ZeroGPU startup report sent", flush=True)
+    except Exception:
+        pass
+
+    port = 7860
     uvicorn.run(app, host="0.0.0.0", port=port, timeout_keep_alive=300)

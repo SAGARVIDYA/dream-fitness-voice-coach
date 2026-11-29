@@ -3,8 +3,9 @@ title: Dream Fitness Voice Coach
 emoji: 🏋️
 colorFrom: red
 colorTo: gray
-sdk: docker
-app_port: 7860
+sdk: gradio
+sdk_version: 5.9.1
+app_file: app.py
 pinned: false
 ---
 
