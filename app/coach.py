@@ -292,4 +292,6 @@ def get_coach_response(question: str, voice_id: str, lang: str, coach_name: str)
     responses = RESPONSES_TA if is_tamil else RESPONSES_EN
     answer = responses.get(intent, responses["fallback"])
 
+    # Strip any [Coach Name]: prefix header if present
+    answer = re.sub(r"^\[.*?\]:\s*", "", answer).strip()
     return answer

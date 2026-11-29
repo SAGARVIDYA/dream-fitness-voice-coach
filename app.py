@@ -7,6 +7,7 @@ across 10 curated Indian English and Tamil personas.
 """
 
 import os
+import re
 import tempfile
 import gradio as gr
 import gradio_client.utils as _gc_utils
@@ -50,9 +51,13 @@ def generate_speech(text: str, voice_id: str, speed: float = 1.0):
     if not text or not text.strip():
         return None, "Please provide text to synthesize."
 
+    clean_text = re.sub(r"^\[.*?\]:\s*", "", text).strip()
+    if not clean_text:
+        return None, "Please provide text to synthesize."
+
     try:
         wav_bytes, duration_s, rtf, is_cached = tts_service.synthesize(
-            text=text.strip(),
+            text=clean_text,
             voice_id=voice_id,
             speed=float(speed),
             normalize=True,
@@ -81,18 +86,21 @@ def ask_coach_and_speak(question: str, voice_id: str, speed: float = 1.0):
         role = vp.role if vp else "Coach"
 
         # Generate response matching language and persona
-        answer_text = get_coach_response(
+        raw_answer = get_coach_response(
             question=question.strip(),
             voice_id=voice_id,
             lang=lang,
             coach_name=coach_name,
         )
-        if not answer_text:
-            answer_text = "Stay consistent with your workouts and proper nutrition to reach your fitness goals!"
-        display_text = f"[{coach_name} — {role}]: {answer_text}"
+        if not raw_answer:
+            raw_answer = "Stay consistent with your workouts and proper nutrition to reach your fitness goals!"
+
+        # Strip any [Coach Name]: prefix header before passing spoken text to TTS
+        spoken_text = re.sub(r"^\[.*?\]:\s*", "", raw_answer).strip()
+        display_text = f"[{coach_name} — {role}]: {spoken_text}"
 
         wav_bytes, duration_s, rtf, is_cached = tts_service.synthesize(
-            text=answer_text,
+            text=spoken_text,
             voice_id=voice_id,
             speed=float(speed),
             normalize=True,

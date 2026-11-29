@@ -174,22 +174,17 @@ def _run_worker():
 
     # 7. Synthesize Chunks Sequentially
     audio_segments = []
-    silence_padding = np.zeros(int(0.12 * sampling_rate), dtype=np.float32)
+    silence_padding = np.zeros(int(0.18 * sampling_rate), dtype=np.float32)
+    trailing_padding = np.zeros(int(0.25 * sampling_rate), dtype=np.float32)
 
     for chunk_idx, chunk in enumerate(chunks):
         print(f"[Worker] Processing chunk {chunk_idx + 1}/{len(chunks)}: '{chunk}'")
         p_enc = prompt_tokenizer(chunk, return_tensors="pt").to(device)
 
-        is_tamil = vp.lang == "ta" or any("\u0B80" <= c <= "\u0BFF" for c in chunk)
-        frames_per_word = 60 if is_tamil else 36
-        min_cap = 240 if is_tamil else 180
-        max_cap = 720 if is_tamil else 640
-        dyn_max = min(max(len(chunk.split()) * frames_per_word + 180, min_cap), max_cap)
-
         if vp.seed:
             torch.manual_seed(vp.seed + chunk_idx)
 
-        print(f"[Worker] Starting model.generate (max_tokens={dyn_max})...")
+        print("[Worker] Starting model.generate (max_new_tokens=2048, min_new_tokens=32)...")
         with torch.no_grad():
             gen = model.generate(
                 input_ids=d_enc.input_ids,
@@ -198,8 +193,8 @@ def _run_worker():
                 prompt_attention_mask=p_enc.attention_mask,
                 do_sample=True,
                 temperature=0.7,
-                min_new_tokens=10,
-                max_new_tokens=dyn_max,
+                min_new_tokens=32,
+                max_new_tokens=2048,
                 pad_token_id=1024,
                 eos_token_id=1024,
             )
@@ -220,7 +215,10 @@ def _run_worker():
     del model, desc_tokenizer, prompt_tokenizer, d_enc
     gc.collect()
 
-    # 7. Concatenate & Save WAV
+    # Append trailing silence pad so the final word is never clipped
+    audio_segments.append(trailing_padding)
+
+    # 8. Concatenate & Save WAV
     full_audio = np.concatenate(audio_segments) if len(audio_segments) > 1 else audio_segments[0]
     
     # Peak normalize to -0.5 dB (0.95 peak) for clear, loud acoustics

@@ -181,8 +181,8 @@ def chunk_text(text: str, max_words: int = 24) -> List[str]:
     is_tamil = any("\u0B80" <= c <= "\u0BFF" for c in text)
     effective_max = min(max_words, 16) if is_tamil else max_words
 
-    # Split on primary sentence boundaries (. ! ? ; \n)
-    raw_sentences = re.split(r"(?<=[.!?;\n])\s+", text)
+    # Split on primary sentence boundaries (. ! ? ; । \n)
+    raw_sentences = re.split(r"(?<=[.!?;\n।])\s+", text)
     chunks = []
 
     for sentence in raw_sentences:
