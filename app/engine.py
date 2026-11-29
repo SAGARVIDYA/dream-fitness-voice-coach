@@ -11,7 +11,10 @@ Features:
 - Subprocess worker kept only as an optional fallback via USE_SUBPROCESS_WORKER=1.
 """
 
-import os
+import os, sys
+os.environ["USE_TF"] = "0"
+os.environ["USE_JAX"] = "0"
+os.environ["USE_TORCH"] = "1"
 os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
 _cpu_threads = str(min(os.cpu_count() or 4, 8))
 os.environ["OPENBLAS_NUM_THREADS"] = _cpu_threads
@@ -37,12 +40,20 @@ from app.voices import VoiceProfile, voice_manager
 
 
 def resolve_model_path(model_path: Optional[str] = None) -> str:
-    """Resolves local model path or falls back to Hugging Face Hub if local folder does not exist."""
-    path = model_path or os.environ.get("MODEL_PATH") or os.environ.get("MODEL_DIR") or "outputs/best_model"
-    if not os.path.isdir(path):
-        if path == "outputs/best_model" or not ("/" in path and not path.startswith("outputs/")):
-            return os.environ.get("TTS_MODEL_ID", "ai4bharat/indic-parler-tts")
-    return path
+    """Resolves local fine-tuned model path (best_model) or falls back to Hugging Face Hub if local folder does not exist."""
+    candidate = model_path or os.environ.get("MODEL_PATH") or os.environ.get("MODEL_DIR")
+    if candidate:
+        if os.path.isdir(candidate):
+            return candidate
+        if "/" in candidate and not candidate.startswith("outputs/"):
+            return candidate
+
+    # Check known local directories where fine-tuned models are stored
+    for loc in ["outputs/best_model", "best_model", "../outputs/best_model"]:
+        if os.path.isdir(loc):
+            return loc
+
+    return os.environ.get("TTS_MODEL_ID", "ai4bharat/indic-parler-tts")
 
 
 class TTSEngine:
@@ -160,19 +171,26 @@ class TTSEngine:
 
         # Load tokenizers
         if os.path.isdir(self.model_path):
-            desc_tok_path = (
-                os.path.join(self.model_path, "desc_tokenizer")
-                if os.path.isdir(os.path.join(self.model_path, "desc_tokenizer"))
-                else ("outputs/desc_tokenizer" if os.path.isdir("outputs/desc_tokenizer") else "google/flan-t5-large")
-            )
-            indic_tok_path = (
-                self.model_path
-                if os.path.exists(os.path.join(self.model_path, "tokenizer.json")) or os.path.exists(os.path.join(self.model_path, "tokenizer.model"))
-                else ("outputs/indic_tokenizer" if os.path.isdir("outputs/indic_tokenizer") else self.model_path)
+            desc_tok_candidates = [
+                os.path.join(self.model_path, "desc_tokenizer"),
+                "outputs/desc_tokenizer",
+                "desc_tokenizer",
+            ]
+            desc_tok_path = next((p for p in desc_tok_candidates if os.path.isdir(p)), "google/flan-t5-large")
+
+            indic_tok_candidates = [
+                self.model_path,
+                os.path.join(self.model_path, "indic_tokenizer"),
+                "outputs/indic_tokenizer",
+                "indic_tokenizer",
+            ]
+            indic_tok_path = next(
+                (p for p in indic_tok_candidates if os.path.exists(os.path.join(p, "tokenizer.json")) or os.path.exists(os.path.join(p, "tokenizer.model"))),
+                self.model_path,
             )
         else:
-            desc_tok_path = "outputs/desc_tokenizer" if os.path.isdir("outputs/desc_tokenizer") else "google/flan-t5-large"
-            indic_tok_path = "outputs/indic_tokenizer" if os.path.isdir("outputs/indic_tokenizer") else self.model_path
+            desc_tok_path = "outputs/desc_tokenizer" if os.path.isdir("outputs/desc_tokenizer") else ("desc_tokenizer" if os.path.isdir("desc_tokenizer") else "google/flan-t5-large")
+            indic_tok_path = "outputs/indic_tokenizer" if os.path.isdir("outputs/indic_tokenizer") else ("indic_tokenizer" if os.path.isdir("indic_tokenizer") else self.model_path)
 
         tok_kwargs = {"token": hf_token} if hf_token else {}
         print(f"[TTSEngine] Loading tokenizers (desc={desc_tok_path}, indic={indic_tok_path})...")

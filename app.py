@@ -7,6 +7,11 @@ across 10 curated Indian English and Tamil personas.
 """
 
 import os
+os.environ["USE_TF"] = "0"
+os.environ["USE_JAX"] = "0"
+os.environ["USE_TORCH"] = "1"
+os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
+
 import re
 import tempfile
 import gradio as gr

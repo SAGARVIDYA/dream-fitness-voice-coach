@@ -12,6 +12,9 @@ Executed as an isolated subprocess by app/engine.py:
 """
 
 import os
+os.environ["USE_TF"] = "0"
+os.environ["USE_JAX"] = "0"
+os.environ["USE_TORCH"] = "1"
 os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
 _cpu_threads = str(min(os.cpu_count() or 4, 8))
 os.environ["OPENBLAS_NUM_THREADS"] = _cpu_threads

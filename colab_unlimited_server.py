@@ -23,11 +23,15 @@ and paste it straight into your Vercel web app's ⚙️ Settings Modal!
 
 import os
 import sys
+
+# Block TensorFlow & JAX before any torch/transformers imports
+os.environ["USE_TF"] = "0"
+os.environ["USE_JAX"] = "0"
+os.environ["USE_TORCH"] = "1"
+os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
+
 import argparse
 import time
-
-# Safeguard protobuf implementation for sentencepiece
-os.environ["PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION"] = "python"
 
 BANNER = """
 =============================================================================
