@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Play, Pause, Download, Volume2, RotateCcw, FastForward } from 'lucide-react';
+import { Play, Pause, Download, Volume2, RotateCcw } from 'lucide-react';
 
 export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
   const audioRef = useRef(null);
@@ -63,7 +63,7 @@ export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
   };
 
   const cycleSpeed = () => {
-    const speeds = [0.75, 1.0, 1.25];
+    const speeds = [0.85, 1.0, 1.25];
     const nextIdx = (speeds.indexOf(speed) + 1) % speeds.length;
     const nextSpeed = speeds[nextIdx];
     setSpeed(nextSpeed);
@@ -84,7 +84,7 @@ export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
     if (!audioUrl) return;
     const link = document.createElement('a');
     link.href = audioUrl;
-    link.download = `${coachName || 'coach'}_voice_reply_${Date.now()}.wav`;
+    link.download = `${coachName || 'coach'}_voice_${Date.now()}.wav`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -99,35 +99,35 @@ export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
 
   if (!audioUrl || hasError) {
     return (
-      <div className="flex items-center gap-2 text-xs text-slate-400 bg-slate-900/60 border border-slate-800 rounded-lg p-2.5 mt-2">
-        <Volume2 className="w-4 h-4 text-amber-500 shrink-0" />
-        <span>Voice audio available in high-speed text mode</span>
+      <div className="flex items-center gap-2 text-xs text-zinc-400 bg-[#121212] border border-[#222222] rounded-lg p-2.5 mt-2">
+        <Volume2 className="w-4 h-4 text-[#E10600] shrink-0" />
+        <span>Text reply delivered (Voice audio cooling down)</span>
       </div>
     );
   }
 
   return (
-    <div className="mt-3 p-3 bg-gradient-to-r from-slate-900/90 to-slate-800/80 border border-amber-500/20 rounded-xl shadow-lg backdrop-blur-sm">
+    <div className="mt-3 p-3 bg-[#111111] border border-[#2A2A2A] rounded-xl shadow-lg backdrop-blur-sm">
       <audio ref={audioRef} src={audioUrl} preload="metadata" />
 
       <div className="flex items-center gap-3">
-        {/* Play / Pause Button */}
+        {/* Play / Pause Button with Crimson Glow */}
         <button
           onClick={togglePlay}
-          className="w-10 h-10 rounded-full bg-gradient-to-tr from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 flex items-center justify-center shadow-md shadow-amber-500/20 transition-all transform active:scale-95 shrink-0"
+          className="w-10 h-10 rounded-full bg-[#E10600] hover:bg-[#FF1A1A] text-white flex items-center justify-center shadow-crimson-sm transition-all transform active:scale-95 shrink-0"
           title={isPlaying ? 'Pause' : 'Play voice response'}
           aria-label={isPlaying ? 'Pause' : 'Play voice response'}
         >
-          {isPlaying ? <Pause className="w-5 h-5 fill-slate-950" /> : <Play className="w-5 h-5 fill-slate-950 translate-x-0.5" />}
+          {isPlaying ? <Pause className="w-5 h-5 fill-white" /> : <Play className="w-5 h-5 fill-white translate-x-0.5" />}
         </button>
 
         {/* Dynamic Waveform Bars */}
         <div className="flex items-center gap-1 h-6 px-1">
-          <span className={`w-1 bg-amber-400/80 rounded-full transition-all ${isPlaying ? 'animate-wave-1' : 'h-2'}`} />
-          <span className={`w-1 bg-amber-400/80 rounded-full transition-all ${isPlaying ? 'animate-wave-2' : 'h-4'}`} />
-          <span className={`w-1 bg-amber-400/80 rounded-full transition-all ${isPlaying ? 'animate-wave-3' : 'h-5'}`} />
-          <span className={`w-1 bg-amber-400/80 rounded-full transition-all ${isPlaying ? 'animate-wave-4' : 'h-3'}`} />
-          <span className={`w-1 bg-amber-400/80 rounded-full transition-all ${isPlaying ? 'animate-wave-5' : 'h-2'}`} />
+          <span className={`w-1 bg-[#E10600] rounded-full transition-all ${isPlaying ? 'animate-wave-1' : 'h-2'}`} />
+          <span className={`w-1 bg-[#E10600] rounded-full transition-all ${isPlaying ? 'animate-wave-2' : 'h-4'}`} />
+          <span className={`w-1 bg-[#E10600] rounded-full transition-all ${isPlaying ? 'animate-wave-3' : 'h-5'}`} />
+          <span className={`w-1 bg-[#E10600] rounded-full transition-all ${isPlaying ? 'animate-wave-4' : 'h-3'}`} />
+          <span className={`w-1 bg-[#E10600] rounded-full transition-all ${isPlaying ? 'animate-wave-5' : 'h-2'}`} />
         </div>
 
         {/* Progress Scrubber and Times */}
@@ -138,18 +138,18 @@ export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
             max={duration || 100}
             value={currentTime}
             onChange={handleSeek}
-            className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
+            className="w-full h-1.5 bg-[#262626] rounded-lg appearance-none cursor-pointer accent-[#E10600]"
           />
-          <div className="flex justify-between text-[11px] font-mono text-slate-400">
+          <div className="flex justify-between text-[11px] font-mono text-df-textMuted">
             <span>{formatSeconds(currentTime)}</span>
             <span>{formatSeconds(duration)}</span>
           </div>
         </div>
 
-        {/* Speed Toggle (0.75x, 1.0x, 1.25x) */}
+        {/* Speed Toggle (0.85x, 1.0x, 1.25x) */}
         <button
           onClick={cycleSpeed}
-          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-400 text-xs font-mono font-semibold border border-slate-700 hover:border-amber-500/40 transition shrink-0"
+          className="px-2 py-1 rounded bg-[#1C1C1C] hover:bg-[#282828] text-white text-xs font-mono font-semibold border border-[#333333] hover:border-[#E10600]/60 transition shrink-0"
           title="Toggle playback speed"
         >
           {speed}x
@@ -159,7 +159,7 @@ export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
         {onReplay && (
           <button
             onClick={onReplay}
-            className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-amber-400 transition shrink-0"
+            className="p-1.5 rounded-lg bg-[#1C1C1C] hover:bg-[#282828] text-zinc-300 hover:text-white transition shrink-0"
             title="Replay cached voice"
           >
             <RotateCcw className="w-4 h-4" />
@@ -169,7 +169,7 @@ export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
         {/* Download Button */}
         <button
           onClick={handleDownload}
-          className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-amber-400 transition shrink-0"
+          className="p-1.5 rounded-lg bg-[#1C1C1C] hover:bg-[#282828] text-zinc-300 hover:text-white transition shrink-0"
           title="Download 44.1 kHz WAV Audio"
         >
           <Download className="w-4 h-4" />

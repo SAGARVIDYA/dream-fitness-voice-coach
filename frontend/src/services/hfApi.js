@@ -1,26 +1,53 @@
 /**
  * frontend/src/services/hfApi.js
  * 
- * Production Client for Hugging Face Space (ZeroGPU) with Gradio 5 protocol
- * and graceful fallback to local knowledge base if GPU is cooling down.
+ * Production Client for Hugging Face Space (ZeroGPU) with Gradio 5 SSE protocol
+ * and runtime configurable Space URL (with localStorage override for custom endpoints).
  */
 
 import { getLocalCoachReply } from './localCoach';
 
-const DEFAULT_SPACE_URL = 'https://veeheeh-dream-fitness-voice-coach.hf.space';
-export const SPACE_URL = (import.meta.env.VITE_HF_SPACE_URL || DEFAULT_SPACE_URL).replace(/\/+$/, '');
+export const DEFAULT_SPACE_URL = 'https://veeheeh-dream-fitness-voice-coach.hf.space';
+
+export function getSpaceUrl() {
+  if (typeof window !== 'undefined') {
+    const custom = localStorage.getItem('df_space_url');
+    if (custom && custom.trim()) {
+      return custom.trim().replace(/\/+$/, '');
+    }
+  }
+  return (import.meta.env.VITE_HF_SPACE_URL || DEFAULT_SPACE_URL).replace(/\/+$/, '');
+}
+
+export function setSpaceUrl(url) {
+  if (typeof window !== 'undefined') {
+    if (!url || !url.trim() || url.trim() === DEFAULT_SPACE_URL) {
+      localStorage.removeItem('df_space_url');
+    } else {
+      localStorage.setItem('df_space_url', url.trim().replace(/\/+$/, ''));
+    }
+  }
+}
+
+export function resetSpaceUrl() {
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem('df_space_url');
+  }
+}
 
 /**
  * Resolves a full playable URL from a Gradio 5 file object or string path.
  */
 export function resolveAudioUrl(audioObj) {
   if (!audioObj) return null;
+  const baseUrl = getSpaceUrl();
+
   if (typeof audioObj === 'string') {
     if (audioObj.startsWith('http://') || audioObj.startsWith('https://') || audioObj.startsWith('blob:') || audioObj.startsWith('data:')) {
       return audioObj;
     }
     const cleanPath = audioObj.startsWith('/') ? audioObj : `/${audioObj}`;
-    return `${SPACE_URL}${cleanPath}`;
+    return `${baseUrl}${cleanPath}`;
   }
 
   // Gradio file object: { url, path, orig_name, mime_type }
@@ -29,11 +56,11 @@ export function resolveAudioUrl(audioObj) {
       return audioObj.url;
     }
     const cleanPath = audioObj.url.startsWith('/') ? audioObj.url : `/${audioObj.url}`;
-    return `${SPACE_URL}${cleanPath}`;
+    return `${baseUrl}${cleanPath}`;
   }
 
   if (audioObj.path) {
-    return `${SPACE_URL}/gradio_api/file=${encodeURIComponent(audioObj.path)}`;
+    return `${baseUrl}/gradio_api/file=${encodeURIComponent(audioObj.path)}`;
   }
 
   return null;
@@ -42,8 +69,9 @@ export function resolveAudioUrl(audioObj) {
 /**
  * Calls a Gradio 5 endpoint via modern SSE protocol (/gradio_api/call/{fn_name}).
  */
-async function callGradioEndpoint(fnName, dataArray, timeoutMs = 28000) {
-  const postUrl = `${SPACE_URL}/gradio_api/call/${fnName}`;
+export async function callGradioEndpoint(fnName, dataArray, timeoutMs = 38000) {
+  const baseUrl = getSpaceUrl();
+  const postUrl = `${baseUrl}/gradio_api/call/${fnName}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -62,11 +90,11 @@ async function callGradioEndpoint(fnName, dataArray, timeoutMs = 28000) {
 
     const { event_id } = await postRes.json();
     if (!event_id) {
-      throw new Error('Gradio 5 did not return an event_id');
+      throw new Error('Gradio did not return an event_id');
     }
 
     // Connect to SSE stream
-    const sseUrl = `${SPACE_URL}/gradio_api/call/${fnName}/${event_id}`;
+    const sseUrl = `${baseUrl}/gradio_api/call/${fnName}/${event_id}`;
     const sseRes = await fetch(sseUrl, { signal: controller.signal });
     if (!sseRes.ok) {
       throw new Error(`SSE stream returned status ${sseRes.status}`);
@@ -108,7 +136,7 @@ async function callGradioEndpoint(fnName, dataArray, timeoutMs = 28000) {
 }
 
 /**
- * Strips any bracketed coach prefix e.g. "[Kavitha — Coach]: "
+ * Strips bracketed coach prefix e.g. "[Kavitha — Coach]: "
  */
 export function cleanSpokenText(raw) {
   if (!raw) return '';
@@ -117,11 +145,8 @@ export function cleanSpokenText(raw) {
 
 /**
  * Primary Voice & Q&A Coach interaction function.
- * If wantVoice is false, returns immediate text reply without using GPU quota.
- * If Space call fails or ZeroGPU is cooling, gracefully falls back to instant local knowledge base.
  */
 export async function askCoach({ question, coach, speed = 1.0, wantVoice = true }) {
-  // If user requested text-only (e.g. quota exhausted or toggle off), return instant verified response
   if (!wantVoice) {
     const local = getLocalCoachReply(question, coach);
     return {
@@ -136,11 +161,9 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
   }
 
   try {
-    console.log(`[HF API] Sending Q&A to Space for coach ${coach.name} (${coach.id})...`);
-    // [question, voice_id, speed]
-    const result = await callGradioEndpoint('ask_coach', [question.trim(), coach.id, Number(speed) || 1.0], 35000);
+    console.log(`[HF API] Sending Q&A to Space for coach ${coach.name} (${coach.id}) at ${getSpaceUrl()}...`);
+    const result = await callGradioEndpoint('ask_coach', [question.trim(), coach.id, Number(speed) || 1.0], 45000);
 
-    // result format: [displayText, audioFileObj, statusMsg]
     const rawDisplay = result[0] || '';
     const audioObj = result[1];
     const statusMsg = result[2] || '';
@@ -159,9 +182,8 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
       source: 'hf_space',
     };
   } catch (err) {
-    console.warn('[HF API] Space request failed or ZeroGPU cooling:', err.message);
+    console.warn('[HF API] Space request failed:', err.message);
 
-    // Check if error is related to ZeroGPU quota / cooling
     const isGpuCooling = /gpu|quota|cooling|503|504|timeout|abort/i.test(err.message);
     const local = getLocalCoachReply(question, coach);
 
@@ -183,7 +205,7 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
  */
 export async function synthesizeDirect({ text, coach, speed = 1.0 }) {
   try {
-    const result = await callGradioEndpoint('synthesize_tts', [text.trim(), coach.id, Number(speed) || 1.0], 35000);
+    const result = await callGradioEndpoint('synthesize_tts', [text.trim(), coach.id, Number(speed) || 1.0], 45000);
     const audioObj = result[0];
     const statusMsg = result[1] || '';
     const resolvedUrl = resolveAudioUrl(audioObj);
@@ -200,5 +222,30 @@ export async function synthesizeDirect({ text, coach, speed = 1.0 }) {
       audioUrl: null,
       error: err.message,
     };
+  }
+}
+
+/**
+ * Ping test for Space connectivity.
+ */
+export async function testSpaceConnection(url) {
+  const target = (url || getSpaceUrl()).replace(/\/+$/, '');
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const res = await fetch(`${target}/gradio_api/info`, { signal: controller.signal });
+    clearTimeout(timer);
+    return res.ok;
+  } catch (_) {
+    // Try root as fallback
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      const res = await fetch(`${target}/`, { mode: 'no-cors', signal: controller.signal });
+      clearTimeout(timer);
+      return true;
+    } catch (e2) {
+      return false;
+    }
   }
 }

@@ -3,6 +3,7 @@ import Header from './components/Header';
 import Sidebar from './components/Sidebar';
 import ChatWindow from './components/ChatWindow';
 import QuotaModal from './components/QuotaModal';
+import { SettingsModal } from './components/SettingsModal';
 import { COACHES } from './data/coaches';
 import { getQuotaState, subscribeQuota, consumeVoiceCredit } from './utils/quota';
 import { askCoach } from './services/hfApi';
@@ -13,6 +14,7 @@ export default function App() {
   const [activeCoach, setActiveCoach] = useState(() => COACHES[0]); // Kavitha (ta) as default
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [quotaState, setQuotaState] = useState(getQuotaState());
   const [wantVoice, setWantVoice] = useState(true);
   const [isSending, setIsSending] = useState(false);
@@ -49,7 +51,7 @@ export default function App() {
     }
   }, [messages]);
 
-  const handleSendMessage = async (text) => {
+  const handleSendMessage = async (text, speed = 1.0) => {
     if (!text || !text.trim() || isSending) return;
 
     const userMessage = {
@@ -69,7 +71,7 @@ export default function App() {
       const response = await askCoach({
         question: text.trim(),
         coach: activeCoach,
-        speed: 1.0,
+        speed: speed || 1.0,
         wantVoice: shouldSynthesize,
       });
 
@@ -128,12 +130,13 @@ export default function App() {
   };
 
   return (
-    <div className="flex flex-col h-screen bg-[#0B0E14] text-slate-100 overflow-hidden font-sans">
+    <div className="flex flex-col h-screen bg-[#050505] text-white overflow-hidden font-sans">
       {/* Top Header */}
       <Header
         activeCoach={activeCoach}
         quotaState={quotaState}
         onOpenQuotaModal={() => setQuotaModalOpen(true)}
+        onOpenSettings={() => setSettingsModalOpen(true)}
         onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         onClearChat={handleClearChat}
       />
@@ -148,9 +151,10 @@ export default function App() {
           onSelectCoach={(coach) => setActiveCoach(coach)}
         />
 
-        {/* Central Chat Interface */}
+        {/* Central Chat & Direct TTS Interface */}
         <ChatWindow
           activeCoach={activeCoach}
+          onSelectCoach={(coach) => setActiveCoach(coach)}
           messages={messages}
           isSending={isSending}
           onSendMessage={handleSendMessage}
@@ -166,6 +170,12 @@ export default function App() {
         isOpen={quotaModalOpen}
         onClose={() => setQuotaModalOpen(false)}
         quotaState={quotaState}
+      />
+
+      {/* Backend Settings Modal */}
+      <SettingsModal
+        isOpen={settingsModalOpen}
+        onClose={() => setSettingsModalOpen(false)}
       />
     </div>
   );
