@@ -9,8 +9,8 @@ Provides comprehensive, specific bilingual (English, Tamil, and Tanglish) coachi
 - Warm-up & Recovery
 - Gym timings (5:30 AM to 10:30 PM)
 - Anna Nagar 2nd Avenue location & Free Trial
-- Membership pricing & plans
-- Smart fallback responses
+- Membership pricing & plans (₹2,499/month starter, 3-month & 6-month plans)
+- Rich context-aware fallback responses
 
 CRITICAL CONSTRAINTS:
 1. Every response is strictly 1 single sentence of 10 to 14 words.
@@ -79,16 +79,16 @@ RESPONSES_EN: Dict[str, str] = {
         "Do five minutes of dynamic stretching before lifting and get eight hours sleep!"
     ),
     "timings": (
-        "Dream Fitness Anna Nagar is open daily from five thirty morning to ten thirty!"
+        "Dream Fitness Anna Nagar is open daily from five thirty morning to ten thirty night!"
     ),
     "location": (
-        "Dream Fitness Anna Nagar is located on second Avenue near Roundtana with free trial!"
+        "Dream Fitness is located on second Avenue near Roundtana Anna Nagar East with free trial!"
     ),
     "membership": (
-        "Starter plans begin at two thousand four hundred ninety-nine rupees monthly with personal guidance!"
+        "Starter gym plans begin at two thousand four hundred ninety-nine rupees monthly with personal guidance at Anna Nagar!"
     ),
     "fallback": (
-        "Stay consistent with your daily workouts and reach out to our coaches anytime!"
+        "Stay consistent with your daily workouts and balanced nutrition to build lasting strength!"
     ),
 }
 
@@ -115,7 +115,7 @@ RESPONSES_TA: Dict[str, str] = {
         "ட்ரைசெப்ஸ் தசைக்கு கேபிள் புஷ் டவுன் மற்றும் ஸ்கல் கிரஷர் தீவிரமாக செய்யுங்கள்!"
     ),
     "back": (
-        "முதுகு தசை வளர்ச்சிக்கு லேட் புல்டவுன் மற்றும் பார்பெல் ரோஸ் மூன்று செட்கள் செய்யுங்கள்!"
+        "முதுகு தசை வளர்ச்சிக்கு லேட் புல்டவுன் மற்றும் பார்பெல் ரோஸ் செய்யுங்கள்!"
     ),
     "shoulder": (
         "தோள்பட்டை தசை வலிமைக்கு டம்பெல் ஓவர்ஹெட் பிரஸ் மற்றும் லேட்டரல் ரைசஸ் செய்யுங்கள்!"
@@ -136,7 +136,7 @@ RESPONSES_TA: Dict[str, str] = {
         "எடை அதிகரிக்க ஆரோக்கியமான கூடுதல் கலோரி உணவுகளோடு அதிக எடை தூக்கி பயிற்சி செய்யுங்கள்!"
     ),
     "fat_loss": (
-        "உடல் கொழுப்பு குறைய கலோரி அளவை குறைத்து தினமும் இருபது நிமிடம் கார்டியோ செய்யுங்கள்!"
+        "உடல் கொழுப்பு மற்றும் தொப்பை குறைய கலோரி அளவை குறைத்து தினமும் கார்டியோ செய்யுங்கள்!"
     ),
     "beginner": (
         "ஆரம்பத்தில் வாரம் மூன்று நாட்கள் அடிப்படை உடற்பயிற்சிகளை சரியான முறையில் செய்ய பழகுங்கள்!"
@@ -187,97 +187,104 @@ def classify_fitness_intent(question: str) -> str:
     """
     q = question.lower().strip()
 
-    # 1. Beginner Routine & Getting Started
+    # 1. Membership, Fees & Pricing (Checked first to prevent interception)
     if any(k in q for k in [
-        "beginner", "newbie", "new to gym", "start gym", "start panna",
-        "first day", "புதுசு", "புதுசா", "புதிய", "ஆரம்பம்"
+        "fee", "fees", "price", "pricing", "cost", "costs", "charge", "charges",
+        "membership", "package", "packages", "pack", "plan", "plans", "subscription",
+        "join", "joining", "offer", "admission", "rate", "rates", "how much",
+        "kattanam", "evlo", "vilai", "katnam", "kasu", "pay", "payment",
+        "கட்டணம்", "விலை", "திட்டம்", "சேர", "எவ்வளவு", "ரூபாய்"
     ]):
-        return "beginner"
+        return "membership"
 
-    # 2. Fat Loss / Cardio / Belly Fat (check before specific anatomy)
+    # 2. Gym Timings & Operating Hours
     if any(k in q for k in [
-        "fat loss", "weight loss", "lose weight", "belly fat", "burn fat", "cut", "cutting",
-        "cardio", "hiit", "slim", "கொழுப்பு குறைய", "எடை குறைய", "koraiya", "kuraiya",
-        "thoppai kuraiya", "weight loss-ku"
+        "timing", "timings", "time", "times", "hour", "hours", "open", "opening",
+        "close", "closing", "schedule", "sunday", "morning", "night", "evening",
+        "நேரம்", "எப்போது", "திறக்கும்", "மூடும்", "eppo open", "eppo close", "neram", "nerangal"
+    ]):
+        return "timings"
+
+    # 3. Location, Address & Free Trial
+    if any(k in q for k in [
+        "location", "address", "where", "place", "branch", "area", "landmark",
+        "roundtana", "2nd avenue", "second avenue", "anna nagar", "trial", "free trial",
+        "pass", "day pass", "visit", "directions", "map", "எங்கு", "அண்ணா நகர்",
+        "முகவரி", "enga", "enga irukku", "trial irukka", "branch enga"
+    ]):
+        return "location"
+
+    # 4. Fat Loss / Cardio / Belly Fat / Thoppai
+    if any(k in q for k in [
+        "weight loss", "fat loss", "fat", "lose weight", "lose fat", "belly", "belly fat",
+        "burn fat", "burning", "cardio", "hiit", "slim", "slimming", "cut", "cutting",
+        "thoppai", "koraiya", "kuraiya", "thoppai kuraiya", "weight kuraikka",
+        "கொழுப்பு", "எடை குறைய", "தொப்பை", "குறைய"
     ]):
         return "fat_loss"
 
-    # 3. Specific Body Parts
-    if any(k in q for k in ["chest", "bench", "pushup", "pec", "pecs", "மார்பு"]):
+    # 5. Muscle Bulking & Weight Gain
+    if any(k in q for k in [
+        "bulk", "bulking", "weight gain", "gain weight", "gain muscle", "build muscle",
+        "mass", "hypertrophy", "size podanum", "weight podanum", "thasai",
+        "எடை கூட", "தசை பெருக்க", "உடல் எடை கூட"
+    ]):
+        return "bulking"
+
+    # 6. Supplements (Creatine, Pre-workout)
+    if any(k in q for k in [
+        "creatine", "monohydrate", "supplement", "supplements", "preworkout", "pre-workout",
+        "கிரியேட்டின்", "கிரியாட்டின்", "சப்ளிமெண்ட்"
+    ]):
+        return "creatine"
+
+    # 7. Diet & Nutrition
+    if any(k in q for k in [
+        "protein", "diet", "diets", "food", "foods", "nutrition", "meal", "meals",
+        "eating", "eat", "whey", "egg", "eggs", "chicken", "paneer", "fish", "soya",
+        "calorie", "calories", "macros", "saapadu", "saapdanum", "food chart", "diet chart",
+        "புரோட்டீன்", "உணவு", "சாப்பாடு", "சாப்பிட", "புரதம்"
+    ]):
+        return "diet_protein"
+
+    # 8. Specific Muscle Groups
+    if any(k in q for k in ["chest", "bench", "benchpress", "bench press", "pushup", "pushups", "pec", "pecs", "incline", "decline", "மார்பு"]):
         return "chest"
-    if any(k in q for k in ["bicep", "biceps", "curl", "curls", "பைசெப்"]):
+    if any(k in q for k in ["bicep", "biceps", "arm", "arms", "curl", "curls", "hammer curl", "peak", "பைசெப்", "கை தசை"]):
         return "bicep"
-    if any(k in q for k in ["tricep", "triceps", "pushdown", "skull crusher", "ட்ரைசெப்ஸ்"]):
+    if any(k in q for k in ["tricep", "triceps", "pushdown", "pushdowns", "skull crusher", "skullcrusher", "dips", "ட்ரைசெப்ஸ்"]):
         return "tricep"
-    if any(k in q for k in ["back", "lat", "lats", "deadlift", "row", "rows", "முதுகு", "லேட்ஸ்"]):
+    if any(k in q for k in ["back", "lat", "lats", "row", "rows", "deadlift", "deadlifts", "pullup", "pullups", "pulldown", "pulldowns", "wings", "முதுகு", "லேட்ஸ்"]):
         return "back"
-    if any(k in q for k in ["shoulder", "shoulders", "delt", "delts", "overhead", "தோள்பட்டை"]):
+    if any(k in q for k in ["shoulder", "shoulders", "delt", "delts", "overhead", "overhead press", "military press", "lateral raise", "தோள்பட்டை"]):
         return "shoulder"
-    if any(k in q for k in ["abs", "core", "six pack", "sixpack", "belly", "தொப்பை", "சிக்ஸ்"]):
+    if any(k in q for k in ["abs", "ab", "core", "six pack", "sixpack", "crunches", "plank", "belly", "வயிற்று", "சிக்ஸ் பேக்"]):
         return "abs"
-    if any(k in q for k in ["leg", "legs", "quad", "quads", "hamstring", "calf", "calves", "squat", "squats", "கால்"]):
+    if any(k in q for k in ["leg", "legs", "squat", "squats", "quad", "quads", "hamstring", "hamstrings", "calf", "calves", "leg press", "thigh", "thighs", "கால்"]):
         return "legs"
 
-    # 4. Today's Workout / PPL Split
+    # 9. Beginner Routine
+    if any(k in q for k in ["beginner", "newbie", "new to gym", "start gym", "starting", "first time", "first day", "புதுசு", "புதுசா", "புதிய", "ஆரம்பம்", "new joiner"]):
+        return "beginner"
+
+    # 10. Warm-up, Recovery, Pain & Sleep
+    if any(k in q for k in ["warm", "warmup", "warm up", "stretch", "stretching", "injury", "pain", "mobility", "sleep", "rest", "recover", "recovery", "sore", "soreness", "tired", "fatigue", "வார்ம்", "ஸ்ட்ரெட்ச்", "வலி", "காயம்", "தூக்கம்", "ஓய்வு"]):
+        return "warmup_recovery"
+
+    # 11. Today's Workout Split
     if any(k in q for k in [
         "iniki enna", "iniku enna", "innaiku enna", "today workout", "what should i train",
-        "what to train", "which workout", "workout split", "split", "routine today",
-        "இன்று", "இன்றைய", "இன்னைக்கு"
+        "what to train", "which workout", "workout split", "split", "routine today", "workout plan",
+        "workout routine", "இன்று", "இன்றைய", "இன்னைக்கு", "என்ன பயிற்சி"
     ]):
         return get_daily_ppl_intent()
 
     if "today" in q and any(k in q for k in ["workout", "train", "exercise", "gym", "do", "split", "routine", "plan"]):
         return get_daily_ppl_intent()
 
-    if any(k in q for k in ["iniki", "iniku", "innaiku", "innaikku", "enna pannanum"]):
-        if not any(k in q for k in ["weight", "fat", "loss", "diet", "protein"]):
-            return get_daily_ppl_intent()
+    if any(k in q for k in ["workout", "training", "exercise", "exercises", "routine"]):
+        return get_daily_ppl_intent()
 
-    # 5. Gym Timings & Operating Hours
-    if any(k in q for k in [
-        "timing", "timings", "open", "close", "hour", "hours", "opening", "closing",
-        "நேரம்", "எப்போது", "opening time", "closing time", "eppo open", "eppo close"
-    ]):
-        return "timings"
-
-    # 6. Location, Address & Free Trial
-    if any(k in q for k in [
-        "location", "address", "where", "2nd avenue", "roundtana", "trial", "free trial",
-        "எங்கு", "அண்ணா நகர்", "முகவரி", "enga irukku", "enga", "trial irukka"
-    ]):
-        return "location"
-
-    # 7. Membership, Fees & Pricing
-    if any(k in q for k in [
-        "price", "fee", "fees", "cost", "membership", "plan", "package", "join", "offer",
-        "கட்டணம்", "விலை", "திட்டம்", "சேர", "kattanam", "evlo", "fees evlo"
-    ]):
-        return "membership"
-
-    # 8. Supplements (Creatine, Whey, Protein)
-    if any(k in q for k in ["creatine", "supplement", "கிரியேட்டின்", "கிரியாட்டின்"]):
-        return "creatine"
-
-    # 9. Diet & Nutrition (Word boundary check for English 'eat' to avoid false positives like 'weather')
-    if re.search(r"\b(eat|eating|food|foods|diet|diets|protein|whey|egg|eggs|chicken|paneer|saapadu|saapdanum)\b", q) or any(k in q for k in ["புரோட்டீன்", "உணவு", "சாப்பாடு", "சாப்பிட"]):
-        return "diet_protein"
-
-    # 10. Bulking & Weight Gain
-    if any(k in q for k in [
-        "bulk", "bulking", "weight gain", "gain weight", "தசை பெருக்க", "எடை கூட",
-        "size podanum", "weight podanum", "muscle valara"
-    ]):
-        return "bulking"
-
-    # 11. Warm-up, Recovery, Pain & Sleep
-    if any(k in q for k in [
-        "warm", "stretch", "injury", "pain", "mobility", "sleep", "rest", "recover",
-        "sore", "tired", "doms", "fatigue", "வார்ம்", "ஸ்ட்ரெட்ச்", "வலி", "காயம்",
-        "தூக்கம்", "ஓய்வு", "vali"
-    ]):
-        return "warmup_recovery"
-
-    # 12. Smart Fallback for general inquiries
     return "fallback"
 
 
@@ -287,7 +294,7 @@ def get_coach_response(question: str, voice_id: str, lang: str, coach_name: str)
     Guarantees strict 10-14 word single-sentence format for ultra-fast single-pass TTS synthesis.
     """
     intent = classify_fitness_intent(question)
-    tanglish_cues = ["iniki", "iniku", "innaiku", "innaikku", "pannanum", "kuraiya", "koraiya", "thoppai", "kattanam", "enga irukku", "evlo"]
+    tanglish_cues = ["iniki", "iniku", "innaiku", "innaikku", "pannanum", "kuraiya", "koraiya", "thoppai", "kattanam", "enga irukku", "evlo", "enga", "enna", "pannalam", "saapdanum"]
     has_tanglish = any(cue in question.lower() for cue in tanglish_cues)
     has_tamil_script = any("\u0B80" <= c <= "\u0BFF" for c in question)
     is_tamil = (

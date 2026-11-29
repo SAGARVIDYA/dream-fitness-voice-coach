@@ -391,6 +391,11 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
     // Convert to browser Blob URL for instant autoplay
     const blobUrl = rawAudioUrl ? await fetchAudioAsBlobUrl(rawAudioUrl, baseUrl) : null;
 
+    let backendNotice = null;
+    if (!blobUrl && statusMsg && (statusMsg.toLowerCase().includes('error') || statusMsg.toLowerCase().includes('notice') || statusMsg.toLowerCase().includes('fail'))) {
+      backendNotice = `⚠️ ${statusMsg}`;
+    }
+
     return {
       success: true,
       text: spokenText,
@@ -399,6 +404,7 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
       isVoice: Boolean(blobUrl),
       gpuCooling: false,
       statusMsg,
+      backendError: backendNotice,
       source: 'backend',
     };
   }

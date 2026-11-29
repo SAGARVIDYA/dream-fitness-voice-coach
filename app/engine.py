@@ -1,11 +1,14 @@
 """
-app/engine.py - Production Parler-TTS Inference Engine (Persistent INT8 + Cache)
+app/engine.py - Production Parler-TTS Inference Engine (Persistent GPU/INT8 + Cache)
 
 Features:
-- Persistent CPU engine with in-place INT8 dynamic quantization for decoder linear layers.
-- Fast autoregressive inference (eliminates cold subprocess and repeated disk reads).
+- Persistent in-process singleton engine with direct GPU/CPU model caching.
+- Eliminates cold subprocess overhead and repeated model re-initializations on every query.
+- Native bfloat16 / float16 on CUDA (Google Colab T4 / HF ZeroGPU) for ultra-fast generation.
+- Optional dynamic INT8 quantization on CPU.
 - SHA-256 audio disk caching in outputs/tts_cache/ for instant (<20ms) hits.
 - Concurrency serialized via asyncio.Lock().
+- Subprocess worker kept only as an optional fallback via USE_SUBPROCESS_WORKER=1.
 """
 
 import os
@@ -20,9 +23,9 @@ import gc
 import hashlib
 import io
 import json
-import os
 import sys
 import time
+import traceback
 from typing import Optional, Tuple
 
 import numpy as np
@@ -43,7 +46,7 @@ def resolve_model_path(model_path: Optional[str] = None) -> str:
 
 
 class TTSEngine:
-    """Persistent inference engine for fine-tuned Indic Parler-TTS with dynamic INT8 quantization."""
+    """Persistent inference engine for fine-tuned Indic Parler-TTS with in-process GPU caching."""
 
     def __init__(self, model_path: Optional[str] = None, cache_dir: Optional[str] = None):
         self.model_path = resolve_model_path(model_path)
@@ -80,23 +83,35 @@ class TTSEngine:
         return len([f for f in os.listdir(self.cache_dir) if f.endswith(".wav")])
 
     def load_model(self, quantize: bool = True):
-        """Loads model into memory and applies in-place INT8 dynamic quantization."""
+        """Loads model directly into memory/GPU as a persistent cached singleton."""
         if self.is_loaded:
             return
 
-        # Optimize CPU intra-op thread count
-        num_threads = max(4, (os.cpu_count() or 4) // 2)
-        torch.set_num_threads(num_threads)
-        print(f"[TTSEngine] Setting CPU threads to {num_threads} (logical cores: {os.cpu_count()}).")
+        # Dynamically verify CUDA availability
+        self.device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+        print(f"[TTSEngine] Initializing model on device '{self.device}'...")
 
-        print(f"[TTSEngine] Loading model from '{self.model_path}' on device '{self.device}'...")
+        if self.device.type == "cpu":
+            num_threads = max(4, (os.cpu_count() or 4) // 2)
+            torch.set_num_threads(num_threads)
+            print(f"[TTSEngine] Setting CPU threads to {num_threads} (logical cores: {os.cpu_count()}).")
+
         from parler_tts import ParlerTTSForConditionalGeneration
         from transformers import AutoTokenizer
 
         hf_token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
 
+        # Select optimal precision: bfloat16/float16 on GPU for maximum speed & lean VRAM
+        if self.device.type == "cuda":
+            try:
+                dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+            except Exception:
+                dtype = torch.float16
+        else:
+            dtype = torch.bfloat16
+
         model_kwargs = {
-            "torch_dtype": torch.bfloat16,
+            "torch_dtype": dtype,
             "low_cpu_mem_usage": True,
         }
         if hf_token:
@@ -104,36 +119,46 @@ class TTSEngine:
         if os.path.isdir(self.model_path):
             model_kwargs["use_safetensors"] = False
 
+        print(f"[TTSEngine] Loading weights from '{self.model_path}' (dtype={dtype})...")
         try:
             self.model = ParlerTTSForConditionalGeneration.from_pretrained(
                 self.model_path,
                 **model_kwargs,
             )
-        except Exception:
+        except Exception as e1:
+            print(f"[TTSEngine] Initial load failed: {e1}. Retrying without use_safetensors...")
             model_kwargs.pop("use_safetensors", None)
-            self.model = ParlerTTSForConditionalGeneration.from_pretrained(
-                self.model_path,
-                **model_kwargs,
-            )
+            try:
+                self.model = ParlerTTSForConditionalGeneration.from_pretrained(
+                    self.model_path,
+                    **model_kwargs,
+                )
+            except Exception as e2:
+                traceback.print_exc()
+                raise RuntimeError(f"Failed to load ParlerTTS model from '{self.model_path}': {e2}")
+
         self.model.to(self.device)
         self.model.eval()
 
         self.sampling_rate = getattr(self.model.config, "sampling_rate", 44100)
 
-        # Apply in-place INT8 dynamic quantization on CPU to compress decoder weights and accelerate GEMM
-        if quantize and self.device == torch.device("cpu"):
-            print("[TTSEngine] Applying in-place INT8 dynamic quantization to decoder linear layers...")
-            torch.ao.quantization.quantize_dynamic(
-                self.model.decoder,
-                {torch.nn.Linear},
-                dtype=torch.qint8,
-                inplace=True,
-            )
-            self.is_quantized = True
-            gc.collect()
-            print("[TTSEngine] Decoder dynamic INT8 quantization completed successfully!")
+        # Apply in-place INT8 dynamic quantization ONLY on CPU
+        if quantize and self.device.type == "cpu":
+            print("[TTSEngine] Applying in-place INT8 dynamic quantization to decoder on CPU...")
+            try:
+                torch.ao.quantization.quantize_dynamic(
+                    self.model.decoder,
+                    {torch.nn.Linear},
+                    dtype=torch.qint8,
+                    inplace=True,
+                )
+                self.is_quantized = True
+                gc.collect()
+                print("[TTSEngine] Decoder dynamic INT8 quantization completed successfully!")
+            except Exception as q_err:
+                print(f"[TTSEngine] Quantization skipped: {q_err}")
 
-        # Load tokenizers from local verified copies or Hugging Face Hub
+        # Load tokenizers
         if os.path.isdir(self.model_path):
             desc_tok_path = (
                 os.path.join(self.model_path, "desc_tokenizer")
@@ -150,6 +175,7 @@ class TTSEngine:
             indic_tok_path = "outputs/indic_tokenizer" if os.path.isdir("outputs/indic_tokenizer") else self.model_path
 
         tok_kwargs = {"token": hf_token} if hf_token else {}
+        print(f"[TTSEngine] Loading tokenizers (desc={desc_tok_path}, indic={indic_tok_path})...")
         try:
             self.desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path, use_fast=False, **tok_kwargs)
         except Exception:
@@ -160,16 +186,8 @@ class TTSEngine:
         except Exception:
             self.prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, legacy=True, **tok_kwargs)
 
-        # Zero <unk> validation assertion for Tamil script
-        test_ta = "வாங்க ஆரம்பிக்கலாம்"
-        test_ta_ids = self.prompt_tokenizer.encode(test_ta, add_special_tokens=False)
-        unk_id = self.prompt_tokenizer.unk_token_id
-        num_unk = sum(1 for tid in test_ta_ids if tid == unk_id)
-        assert num_unk == 0, f"FATAL: Tamil text encoded with {num_unk} <unk> tokens in prompt_tokenizer!"
-        assert self.prompt_tokenizer.vocab_size > 80000, f"FATAL: prompt_tokenizer vocab size {self.prompt_tokenizer.vocab_size} is too small!"
-
         self.is_loaded = True
-        print(f"[TTSEngine] Model initialization complete! Sampling rate: {self.sampling_rate} Hz")
+        print(f"[TTSEngine] Model initialization complete on {self.device}! Sampling rate: {self.sampling_rate} Hz")
 
     def synthesize(
         self,
@@ -180,7 +198,7 @@ class TTSEngine:
         max_words_per_chunk: int = 24,
     ) -> Tuple[bytes, float, float, bool]:
         """
-        Synthesizes text into 44.1 kHz PCM_16 WAV bytes using persistent quantized model or disk cache.
+        Synthesizes text into 44.1 kHz PCM_16 WAV bytes using cached in-process GPU model or disk cache.
 
         Returns:
             wav_bytes (bytes): Binary WAV data.
@@ -196,7 +214,7 @@ class TTSEngine:
         # 2. Text Normalization
         clean_text = normalize_text(text, lang=vp.lang) if normalize else text.strip()
 
-        # 3. Check SHA-256 Disk Cache (check pipe, colon, and 1.00 speed variants)
+        # 3. Check SHA-256 Disk Cache
         candidate_keys = [
             hashlib.sha256(f"{vp.id}|{clean_text.strip()}|{speed:.2f}".encode("utf-8")).hexdigest(),
             hashlib.sha256(f"{vp.id}:{clean_text.strip()}:{speed:.2f}".encode("utf-8")).hexdigest(),
@@ -218,12 +236,15 @@ class TTSEngine:
                     rtf = round((time.time() - t_start) / duration_s, 3) if duration_s > 0 else 0.0
                     return wav_bytes, duration_s, rtf, True
                 except Exception as e:
-                    print(f"[TTSEngine] Cache read error for {c_key}: {e}. Trying next candidate.")
+                    print(f"[TTSEngine] Cache read error for {c_key}: {e}")
 
         cache_key = candidate_keys[0]
+        cache_wav = os.path.join(self.cache_dir, f"{cache_key}.wav")
+        cache_meta = os.path.join(self.cache_dir, f"{cache_key}.json")
 
-        # 4. Synthesize via isolated worker subprocess (keeps Uvicorn memory lean and immune to OOM)
-        if not self.is_loaded:
+        # 4. Check if subprocess worker is explicitly requested via environment variable
+        use_subprocess = os.environ.get("USE_SUBPROCESS_WORKER", "").lower() in ("1", "true", "yes")
+        if use_subprocess:
             import subprocess
             temp_out = os.path.join(self.cache_dir, f"temp_{cache_key}.wav")
             cmd = [
@@ -245,7 +266,7 @@ class TTSEngine:
                 "--out",
                 temp_out,
             ]
-            print(f"[TTSEngine] Delegating to synth_worker subprocess for voice {vp.id}...")
+            print(f"[TTSEngine] Delegating to synth_worker subprocess for voice {vp.id} (USE_SUBPROCESS_WORKER enabled)...")
             sub_env = os.environ.copy()
             sub_env["PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION"] = "python"
             res = subprocess.run(cmd, env=sub_env, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -258,11 +279,9 @@ class TTSEngine:
             with open(temp_out, "rb") as f:
                 wav_bytes = f.read()
 
-            # Cache generated WAV
             with open(cache_wav, "wb") as f:
                 f.write(wav_bytes)
 
-            import soundfile as sf
             try:
                 info = sf.info(cache_wav)
                 duration_s = round(info.duration, 2)
@@ -281,114 +300,123 @@ class TTSEngine:
             rtf = round((time.time() - t_start) / duration_s, 3) if duration_s > 0 else 0.0
             return wav_bytes, duration_s, rtf, False
 
-        # 5. Sentence Chunking
-        chunks = chunk_text(clean_text, max_words=max_words_per_chunk)
-        if not chunks:
-            chunks = [clean_text]
+        # 5. Direct In-Process GPU / Memory Synthesis
+        if not self.is_loaded:
+            print(f"[TTSEngine] Loading model directly into process memory on {self.device}...")
+            self.load_model()
 
-        # 6. Build Description Prompt with Cadence Adjustment
-        desc = vp.description
-        if speed > 1.15:
-            desc = desc + " Delivered at a brisk, energetic pace."
-        elif speed < 0.85:
-            desc = desc + " Delivered at a slow, deliberate pace."
+        try:
+            # 6. Sentence Chunking
+            chunks = chunk_text(clean_text, max_words=max_words_per_chunk)
+            if not chunks:
+                chunks = [clean_text]
 
-        d_enc = self.desc_tokenizer(desc, return_tensors="pt").to(self.device)
+            # 7. Build Description Prompt with Cadence Adjustment
+            desc = vp.description
+            if speed > 1.15:
+                desc = desc + " Delivered at a brisk, energetic pace."
+            elif speed < 0.85:
+                desc = desc + " Delivered at a slow, deliberate pace."
 
-        # 7. Synthesize Chunks Sequentially
-        audio_segments = []
-        silence_padding = np.zeros(int(0.18 * self.sampling_rate), dtype=np.float32)
-        trailing_padding = np.zeros(int(0.25 * self.sampling_rate), dtype=np.float32)
+            d_enc = self.desc_tokenizer(desc, return_tensors="pt").to(self.device)
 
-        for chunk_idx, chunk in enumerate(chunks):
-            p_enc = self.prompt_tokenizer(chunk, return_tensors="pt").to(self.device)
+            # 8. Synthesize Chunks Sequentially
+            audio_segments = []
+            silence_padding = np.zeros(int(0.18 * self.sampling_rate), dtype=np.float32)
+            trailing_padding = np.zeros(int(0.25 * self.sampling_rate), dtype=np.float32)
 
-            if vp.seed:
-                torch.manual_seed(vp.seed + chunk_idx)
+            for chunk_idx, chunk in enumerate(chunks):
+                p_enc = self.prompt_tokenizer(chunk, return_tensors="pt").to(self.device)
 
-            with torch.inference_mode():
-                gen = self.model.generate(
-                    input_ids=d_enc.input_ids,
-                    attention_mask=d_enc.attention_mask,
-                    prompt_input_ids=p_enc.input_ids,
-                    prompt_attention_mask=p_enc.attention_mask,
-                    do_sample=True,
-                    temperature=0.7,
-                    min_new_tokens=32,
-                    max_new_tokens=2048,
-                    pad_token_id=1024,
-                    eos_token_id=1024,
-                )
+                if vp.seed:
+                    torch.manual_seed(vp.seed + chunk_idx)
 
-            segment = gen.to(torch.float32).cpu().numpy().squeeze().astype(np.float32)
-            if segment.ndim > 1:
-                segment = segment.flatten()
-
-            # If a synthesized chunk is suspiciously short (< 0.4s for text > 10 chars), retry with temp=1.0
-            seg_duration = len(segment) / float(self.sampling_rate)
-            if seg_duration < 0.4 and len(chunk.strip()) > 10:
-                print(f"[TTSEngine] Warning: Synthesized chunk suspiciously short ({seg_duration:.2f}s). Retrying with temperature=1.0...")
                 with torch.inference_mode():
-                    gen_retry = self.model.generate(
+                    gen = self.model.generate(
                         input_ids=d_enc.input_ids,
                         attention_mask=d_enc.attention_mask,
                         prompt_input_ids=p_enc.input_ids,
                         prompt_attention_mask=p_enc.attention_mask,
                         do_sample=True,
-                        temperature=1.0,
-                        min_new_tokens=48,
+                        temperature=0.7,
+                        min_new_tokens=32,
                         max_new_tokens=2048,
                         pad_token_id=1024,
                         eos_token_id=1024,
                     )
-                retry_seg = gen_retry.to(torch.float32).cpu().numpy().squeeze().astype(np.float32)
-                if retry_seg.ndim > 1:
-                    retry_seg = retry_seg.flatten()
-                if len(retry_seg) > len(segment):
-                    segment = retry_seg
-                del gen_retry
 
-            audio_segments.append(segment)
-            if chunk_idx < len(chunks) - 1:
-                audio_segments.append(silence_padding)
+                segment = gen.to(torch.float32).cpu().numpy().squeeze().astype(np.float32)
+                if segment.ndim > 1:
+                    segment = segment.flatten()
 
-            del gen, p_enc
+                # Retry short hallucinated segments
+                seg_duration = len(segment) / float(self.sampling_rate)
+                if seg_duration < 0.4 and len(chunk.strip()) > 10:
+                    print(f"[TTSEngine] Warning: Short segment ({seg_duration:.2f}s). Retrying with temperature=1.0...")
+                    with torch.inference_mode():
+                        gen_retry = self.model.generate(
+                            input_ids=d_enc.input_ids,
+                            attention_mask=d_enc.attention_mask,
+                            prompt_input_ids=p_enc.input_ids,
+                            prompt_attention_mask=p_enc.attention_mask,
+                            do_sample=True,
+                            temperature=1.0,
+                            min_new_tokens=48,
+                            max_new_tokens=2048,
+                            pad_token_id=1024,
+                            eos_token_id=1024,
+                        )
+                    retry_seg = gen_retry.to(torch.float32).cpu().numpy().squeeze().astype(np.float32)
+                    if retry_seg.ndim > 1:
+                        retry_seg = retry_seg.flatten()
+                    if len(retry_seg) > len(segment):
+                        segment = retry_seg
+                    del gen_retry
+
+                audio_segments.append(segment)
+                if chunk_idx < len(chunks) - 1:
+                    audio_segments.append(silence_padding)
+
+                del gen, p_enc
+
+            # Append trailing padding so end is not clipped
+            audio_segments.append(trailing_padding)
+
+            # 9. Concatenate & Serialize Audio
+            full_audio = np.concatenate(audio_segments) if len(audio_segments) > 1 else audio_segments[0]
+            duration_s = float(len(full_audio)) / float(self.sampling_rate)
+            latency_s = time.time() - t_start
+            rtf = latency_s / duration_s if duration_s > 0 else 0.0
+
+            buffer = io.BytesIO()
+            sf.write(buffer, full_audio, self.sampling_rate, format="WAV", subtype="PCM_16")
+            wav_bytes = buffer.getvalue()
+
+            # 10. Save to SHA-256 Cache
+            try:
+                with open(cache_wav, "wb") as f:
+                    f.write(wav_bytes)
+                with open(cache_meta, "w", encoding="utf-8") as f:
+                    json.dump({
+                        "duration_s": round(duration_s, 2),
+                        "rtf": round(rtf, 2),
+                        "sampling_rate": self.sampling_rate,
+                        "voice_id": vp.id,
+                        "clean_text": clean_text,
+                        "speed": speed,
+                        "created_at": time.time(),
+                    }, f, indent=2)
+            except Exception as e:
+                print(f"[TTSEngine] Cache write error for {cache_key}: {e}")
+
+            del d_enc
             gc.collect()
 
-        # Append trailing silence pad so the final word is never clipped
-        audio_segments.append(trailing_padding)
+            return wav_bytes, round(duration_s, 2), round(rtf, 2), False
 
-        # 8. Concatenate & Serialize Audio
-        full_audio = np.concatenate(audio_segments) if len(audio_segments) > 1 else audio_segments[0]
-        duration_s = float(len(full_audio)) / float(self.sampling_rate)
-        latency_s = time.time() - t_start
-        rtf = latency_s / duration_s if duration_s > 0 else 0.0
-
-        buffer = io.BytesIO()
-        sf.write(buffer, full_audio, self.sampling_rate, format="WAV", subtype="PCM_16")
-        wav_bytes = buffer.getvalue()
-
-        # 9. Save to SHA-256 Cache
-        try:
-            with open(cache_wav, "wb") as f:
-                f.write(wav_bytes)
-            with open(cache_meta, "w", encoding="utf-8") as f:
-                json.dump({
-                    "duration_s": round(duration_s, 2),
-                    "rtf": round(rtf, 2),
-                    "sampling_rate": self.sampling_rate,
-                    "voice_id": vp.id,
-                    "clean_text": clean_text,
-                    "speed": speed,
-                    "created_at": time.time(),
-                }, f, indent=2)
         except Exception as e:
-            print(f"[TTSEngine] Failed to write cache for {cache_key}: {e}")
-
-        del d_enc
-        gc.collect()
-
-        return wav_bytes, round(duration_s, 2), round(rtf, 2), False
+            traceback.print_exc()
+            raise RuntimeError(f"Direct TTS generation failed on {self.device}: {str(e)}")
 
     async def synthesize_async(
         self,

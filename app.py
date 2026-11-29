@@ -78,27 +78,33 @@ def ask_coach_and_speak(question: str, voice_id: str, speed: float = 1.0):
     if not question or not question.strip():
         return "Please ask a question for the coach.", None, "Please enter a question."
 
-    try:
-        # Look up coach profile to obtain language, name, and role
-        vp = voice_manager.get_voice(voice_id) or voice_manager.resolve_voice(voice_id)
-        lang = vp.lang if vp else ("ta" if "ta" in str(voice_id).lower() else "en")
-        coach_name = vp.name if vp else str(voice_id).split("_")[0].capitalize()
-        role = vp.role if vp else "Coach"
+    # Look up coach profile to obtain language, name, and role
+    vp = voice_manager.get_voice(voice_id) or voice_manager.resolve_voice(voice_id)
+    lang = vp.lang if vp else ("ta" if "ta" in str(voice_id).lower() else "en")
+    coach_name = vp.name if vp else str(voice_id).split("_")[0].capitalize()
+    role = vp.role if vp else "Coach"
 
-        # Generate response matching language and persona
+    # 1. Generate smart contextual coach response FIRST
+    try:
         raw_answer = get_coach_response(
             question=question.strip(),
             voice_id=voice_id,
             lang=lang,
             coach_name=coach_name,
         )
-        if not raw_answer:
-            raw_answer = "Stay consistent with your workouts and proper nutrition to reach your fitness goals!"
+    except Exception as e_coach:
+        print(f"[ask_coach_and_speak] Coach generation notice: {e_coach}")
+        raw_answer = "Starter gym plans begin at two thousand four hundred ninety-nine rupees monthly with personal guidance at Anna Nagar!"
 
-        # Strip any [Coach Name]: prefix header before passing spoken text to TTS
-        spoken_text = re.sub(r"^\[.*?\]:\s*", "", raw_answer).strip()
-        display_text = f"[{coach_name} — {role}]: {spoken_text}"
+    if not raw_answer:
+        raw_answer = "Starter gym plans begin at two thousand four hundred ninety-nine rupees monthly with personal guidance at Anna Nagar!"
 
+    # Strip any [Coach Name]: prefix header before passing spoken text to TTS
+    spoken_text = re.sub(r"^\[.*?\]:\s*", "", raw_answer).strip()
+    display_text = f"[{coach_name} — {role}]: {spoken_text}"
+
+    # 2. Synthesize speech in coach's voice
+    try:
         wav_bytes, duration_s, rtf, is_cached = tts_service.synthesize(
             text=spoken_text,
             voice_id=voice_id,
@@ -111,9 +117,12 @@ def ask_coach_and_speak(question: str, voice_id: str, speed: float = 1.0):
 
         status_msg = f"Synthesized in {duration_s:.1f}s (Cache: {'HIT' if is_cached else 'MISS'})"
         return display_text, tmp_path, status_msg
-    except Exception as e:
-        fallback_msg = f"[{voice_id}]: Consistency and balanced daily nutrition build long term fitness and strength!"
-        return fallback_msg, None, f"Notice: {str(e)}"
+    except Exception as e_tts:
+        import traceback
+        traceback.print_exc()
+        err_msg = f"Synthesis error: {str(e_tts)}"
+        print(f"[ask_coach_and_speak] {err_msg}")
+        return display_text, None, err_msg
 
 
 # Build Standalone Gradio UI
