@@ -47,3 +47,8 @@ logs/
 tmp/
 outputs/
 scratch/
+
+# Node.js & Frontend builds
+node_modules/
+dist/
+.vite/
