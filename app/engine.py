@@ -33,18 +33,23 @@ from app.text_norm import chunk_text, normalize_text
 from app.voices import VoiceProfile, voice_manager
 
 
+def resolve_model_path(model_path: Optional[str] = None) -> str:
+    """Resolves local model path or falls back to Hugging Face Hub if local folder does not exist."""
+    path = model_path or os.environ.get("MODEL_PATH") or os.environ.get("MODEL_DIR") or "outputs/best_model"
+    if not os.path.isdir(path):
+        if path == "outputs/best_model" or not ("/" in path and not path.startswith("outputs/")):
+            return os.environ.get("TTS_MODEL_ID", "ai4bharat/indic-parler-tts")
+    return path
+
+
 class TTSEngine:
     """Persistent inference engine for fine-tuned Indic Parler-TTS with dynamic INT8 quantization."""
 
     def __init__(self, model_path: Optional[str] = None, cache_dir: Optional[str] = None):
-        if model_path is None:
-            model_path = os.environ.get("MODEL_PATH") or os.environ.get("MODEL_DIR") or "outputs/best_model"
-        if not os.path.exists(model_path) and not ("/" in model_path and not model_path.startswith(".")):
-            model_path = "ai4bharat/indic-parler-tts"
+        self.model_path = resolve_model_path(model_path)
         if cache_dir is None:
             cache_dir = os.environ.get("TTS_CACHE_DIR", "outputs/tts_cache")
 
-        self.model_path = model_path
         self.cache_dir = cache_dir
         os.makedirs(self.cache_dir, exist_ok=True)
 
@@ -88,12 +93,28 @@ class TTSEngine:
         from parler_tts import ParlerTTSForConditionalGeneration
         from transformers import AutoTokenizer
 
-        self.model = ParlerTTSForConditionalGeneration.from_pretrained(
-            self.model_path,
-            torch_dtype=torch.bfloat16,
-            use_safetensors=False,
-            low_cpu_mem_usage=True,
-        )
+        hf_token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+
+        model_kwargs = {
+            "torch_dtype": torch.bfloat16,
+            "low_cpu_mem_usage": True,
+        }
+        if hf_token:
+            model_kwargs["token"] = hf_token
+        if os.path.isdir(self.model_path):
+            model_kwargs["use_safetensors"] = False
+
+        try:
+            self.model = ParlerTTSForConditionalGeneration.from_pretrained(
+                self.model_path,
+                **model_kwargs,
+            )
+        except Exception:
+            model_kwargs.pop("use_safetensors", None)
+            self.model = ParlerTTSForConditionalGeneration.from_pretrained(
+                self.model_path,
+                **model_kwargs,
+            )
         self.model.to(self.device)
         self.model.eval()
 
@@ -112,18 +133,32 @@ class TTSEngine:
             gc.collect()
             print("[TTSEngine] Decoder dynamic INT8 quantization completed successfully!")
 
-        # Load tokenizers from local verified copies
-        desc_tok_path = "outputs/desc_tokenizer" if os.path.exists("outputs/desc_tokenizer") else "google/flan-t5-large"
-        indic_tok_path = "outputs/indic_tokenizer" if os.path.exists("outputs/indic_tokenizer") else "ai4bharat/indic-parler-tts"
+        # Load tokenizers from local verified copies or Hugging Face Hub
+        if os.path.isdir(self.model_path):
+            desc_tok_path = (
+                os.path.join(self.model_path, "desc_tokenizer")
+                if os.path.isdir(os.path.join(self.model_path, "desc_tokenizer"))
+                else ("outputs/desc_tokenizer" if os.path.isdir("outputs/desc_tokenizer") else "google/flan-t5-large")
+            )
+            indic_tok_path = (
+                self.model_path
+                if os.path.exists(os.path.join(self.model_path, "tokenizer.json")) or os.path.exists(os.path.join(self.model_path, "tokenizer.model"))
+                else ("outputs/indic_tokenizer" if os.path.isdir("outputs/indic_tokenizer") else self.model_path)
+            )
+        else:
+            desc_tok_path = "outputs/desc_tokenizer" if os.path.isdir("outputs/desc_tokenizer") else "google/flan-t5-large"
+            indic_tok_path = "outputs/indic_tokenizer" if os.path.isdir("outputs/indic_tokenizer") else self.model_path
+
+        tok_kwargs = {"token": hf_token} if hf_token else {}
         try:
-            self.desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path, use_fast=False)
+            self.desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path, use_fast=False, **tok_kwargs)
         except Exception:
-            self.desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path)
+            self.desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path, **tok_kwargs)
 
         try:
-            self.prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, use_fast=False, legacy=True)
+            self.prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, use_fast=False, legacy=True, **tok_kwargs)
         except Exception:
-            self.prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, legacy=True)
+            self.prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, legacy=True, **tok_kwargs)
 
         # Zero <unk> validation assertion for Tamil script
         test_ta = "வாங்க ஆரம்பிக்கலாம்"
@@ -205,6 +240,8 @@ class TTSEngine:
                 str(min(os.cpu_count() or 4, 8)),
                 "--max_words_per_chunk",
                 str(max_words_per_chunk),
+                "--model_path",
+                self.model_path,
                 "--out",
                 temp_out,
             ]

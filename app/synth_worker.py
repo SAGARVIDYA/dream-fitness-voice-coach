@@ -23,7 +23,7 @@ import gc
 import json
 import sys
 import time
-from typing import List
+from typing import List, Optional
 
 # Ensure repository root is on sys.path
 _repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -42,6 +42,15 @@ import torch
 
 from app.text_norm import chunk_text, normalize_text
 from app.voices import VoiceProfile, voice_manager
+
+
+def resolve_model_path(model_path: Optional[str] = None) -> str:
+    """Resolves local model path or falls back to Hugging Face Hub if local folder does not exist."""
+    path = model_path or os.environ.get("MODEL_PATH") or os.environ.get("MODEL_DIR") or "outputs/best_model"
+    if not os.path.isdir(path):
+        if path == "outputs/best_model" or not ("/" in path and not path.startswith("outputs/")):
+            return os.environ.get("TTS_MODEL_ID", "ai4bharat/indic-parler-tts")
+    return path
 
 
 def parse_args():
@@ -74,9 +83,8 @@ def _run_worker():
     # Utilize all available CPU threads for accelerated matrix operations
     torch.set_num_threads(min(args.threads, os.cpu_count() or 4))
 
-    model_path = args.model_path or os.environ.get("MODEL_PATH") or os.environ.get("MODEL_DIR") or "outputs/best_model"
-    if not os.path.exists(model_path) and not ("/" in model_path and not model_path.startswith(".")):
-        model_path = "ai4bharat/indic-parler-tts"
+    model_path = resolve_model_path(args.model_path)
+    hf_token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
     # 1. Resolve Voice Profile
@@ -94,39 +102,60 @@ def _run_worker():
     print(f"[Worker] Chunks to process: {len(chunks)}")
 
     # 4. Load Tokenizers FIRST (before model allocations to prevent SentencePiece OOM)
-    print("[Worker] Loading tokenizers...")
+    print(f"[Worker] Loading tokenizers (model identifier: {model_path})...")
     from transformers import AutoTokenizer
-    desc_tok_path = (
-        os.path.join(model_path, "desc_tokenizer")
-        if os.path.exists(os.path.join(model_path, "desc_tokenizer"))
-        else ("outputs/desc_tokenizer" if os.path.exists("outputs/desc_tokenizer") else "google/flan-t5-large")
-    )
-    indic_tok_path = (
-        model_path
-        if os.path.exists(os.path.join(model_path, "tokenizer.json"))
-        else ("outputs/indic_tokenizer" if os.path.exists("outputs/indic_tokenizer") else "ai4bharat/indic-parler-tts")
-    )
-    try:
-        desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path, use_fast=False)
-    except Exception:
-        desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path)
+
+    tok_kwargs = {"token": hf_token} if hf_token else {}
+    if os.path.isdir(model_path):
+        desc_tok_path = (
+            os.path.join(model_path, "desc_tokenizer")
+            if os.path.isdir(os.path.join(model_path, "desc_tokenizer"))
+            else ("outputs/desc_tokenizer" if os.path.isdir("outputs/desc_tokenizer") else "google/flan-t5-large")
+        )
+        indic_tok_path = (
+            model_path
+            if os.path.exists(os.path.join(model_path, "tokenizer.json")) or os.path.exists(os.path.join(model_path, "tokenizer.model"))
+            else ("outputs/indic_tokenizer" if os.path.isdir("outputs/indic_tokenizer") else model_path)
+        )
+    else:
+        desc_tok_path = "outputs/desc_tokenizer" if os.path.isdir("outputs/desc_tokenizer") else "google/flan-t5-large"
+        indic_tok_path = "outputs/indic_tokenizer" if os.path.isdir("outputs/indic_tokenizer") else model_path
 
     try:
-        prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, use_fast=False, legacy=True)
+        desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path, use_fast=False, **tok_kwargs)
     except Exception:
-        prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, legacy=True)
-    print(f"[Worker] Tokenizers loaded from local storage (Prompt vocab: {prompt_tokenizer.vocab_size:,}).")
+        desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path, **tok_kwargs)
+
+    try:
+        prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, use_fast=False, legacy=True, **tok_kwargs)
+    except Exception:
+        prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, legacy=True, **tok_kwargs)
+    print(f"[Worker] Tokenizers loaded from {indic_tok_path} (Prompt vocab: {prompt_tokenizer.vocab_size:,}).")
 
     # 5. Load Model with Safe Memory Configuration
-    print("[Worker] Loading model...")
+    print(f"[Worker] Loading model from '{model_path}'...")
     from parler_tts import ParlerTTSForConditionalGeneration
 
-    model = ParlerTTSForConditionalGeneration.from_pretrained(
-        model_path,
-        torch_dtype=torch.bfloat16,
-        use_safetensors=False,
-        low_cpu_mem_usage=True,
-    )
+    model_kwargs = {
+        "torch_dtype": torch.bfloat16,
+        "low_cpu_mem_usage": True,
+    }
+    if hf_token:
+        model_kwargs["token"] = hf_token
+    if os.path.isdir(model_path):
+        model_kwargs["use_safetensors"] = False
+
+    try:
+        model = ParlerTTSForConditionalGeneration.from_pretrained(
+            model_path,
+            **model_kwargs,
+        )
+    except Exception:
+        model_kwargs.pop("use_safetensors", None)
+        model = ParlerTTSForConditionalGeneration.from_pretrained(
+            model_path,
+            **model_kwargs,
+        )
     model.to(device)
     model.eval()
     print("[Worker] Model loaded successfully.")
