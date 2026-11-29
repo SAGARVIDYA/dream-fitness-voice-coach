@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Mic, MicOff, Volume2, Sparkles, Flame, CheckCircle2, Sliders, Play, Download, RefreshCw, MessageSquare, Radio } from 'lucide-react';
+import { Send, Mic, MicOff, Volume2, Sparkles, Flame, CheckCircle2, Sliders, Play, Download, RefreshCw, MessageSquare, Radio, AlertCircle } from 'lucide-react';
 import AudioPlayer from './AudioPlayer';
 import { QUICK_PROMPTS, COACHES } from '../data/coaches';
 import { synthesizeDirect } from '../services/hfApi';
@@ -336,7 +336,22 @@ export default function ChatWindow({
                     <AudioPlayer
                       audioUrl={msg.audioUrl}
                       coachName={msg.coachName || activeCoach.name}
+                      autoPlay={true}
                     />
+                  )}
+
+                  {/* Surface Backend Error or Notice (e.g. ZeroGPU cooling down) */}
+                  {msg.backendError && (
+                    <div className="mt-2.5 px-3 py-2 rounded-lg bg-red-950/70 border border-red-600/50 text-red-200 text-xs flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                      <span className="font-mono">{msg.backendError}</span>
+                    </div>
+                  )}
+
+                  {msg.statusMsg && !msg.backendError && msg.audioUrl && (
+                    <div className="mt-1 text-[10px] text-zinc-500 font-mono">
+                      {msg.statusMsg}
+                    </div>
                   )}
                 </div>
               </div>

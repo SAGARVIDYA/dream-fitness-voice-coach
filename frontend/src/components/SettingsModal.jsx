@@ -113,7 +113,7 @@ export function SettingsModal({ isOpen, onClose }) {
               <Globe className="w-4 h-4 text-df-textMuted absolute left-3.5 top-3.5" />
             </div>
             <p className="text-[11px] text-df-textMuted leading-relaxed">
-              Use default Hugging Face Space or override with your custom Colab Ngrok tunnel / dedicated backend URL.
+              Supports Hugging Face Space, Google Colab (<code className="text-[#E10600]">.gradio.live</code> or <code className="text-[#E10600]">.ngrok-free.app</code>), or local <code className="text-zinc-300">http://localhost:7860</code>.
             </p>
           </div>
 

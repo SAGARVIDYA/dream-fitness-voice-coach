@@ -30,14 +30,10 @@ export default function App() {
     }
   });
 
-  // Subscribe to live quota changes and automatic midnight rollover
+  // Subscribe to voice status updates
   useEffect(() => {
     const unsubscribe = subscribeQuota((newState) => {
       setQuotaState(newState);
-      // If quota exhausted, automatically flip to text mode
-      if (newState.isExhausted) {
-        setWantVoice(false);
-      }
     });
     return unsubscribe;
   }, []);
@@ -64,8 +60,8 @@ export default function App() {
     setMessages((prev) => [...prev, userMessage]);
     setIsSending(true);
 
-    // Determine if we should generate voice (must want voice AND have credits)
-    const shouldSynthesize = wantVoice && !quotaState.isExhausted;
+    // Determine if we should generate voice (Unlimited mode: always enabled when wantVoice is true)
+    const shouldSynthesize = wantVoice;
 
     try {
       const response = await askCoach({
@@ -95,6 +91,8 @@ export default function App() {
         text: response.text,
         audioUrl: response.audioUrl,
         isVoice: response.isVoice,
+        backendError: response.backendError,
+        statusMsg: response.statusMsg,
         isTamil: response.isTamil || activeCoach.lang === 'ta' || /[\u0B80-\u0BFF]/.test(response.text),
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };

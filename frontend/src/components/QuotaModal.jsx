@@ -1,10 +1,10 @@
 import React from 'react';
-import { X, Zap, Clock, ShieldCheck, MapPin, Dumbbell, Flame } from 'lucide-react';
+import { X, Zap, ShieldCheck, Dumbbell, Flame, CheckCircle2, Server, Sparkles } from 'lucide-react';
 
 export default function QuotaModal({ isOpen, onClose, quotaState }) {
   if (!isOpen) return null;
 
-  const { remaining, max, percent, isExhausted, countdown } = quotaState;
+  const { totalGenerated } = quotaState;
 
   return (
     <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -15,14 +15,14 @@ export default function QuotaModal({ isOpen, onClose, quotaState }) {
         {/* Modal Header */}
         <div className="flex items-center justify-between pb-4 border-b border-[#222222]">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#E10600]/20 text-[#E10600] border border-[#E10600]/40 flex items-center justify-center font-bold">
-              <Zap className="w-4 h-4 fill-[#E10600]" />
+            <div className="w-9 h-9 rounded-lg bg-[#E10600]/20 text-[#E10600] border border-[#E10600]/40 flex items-center justify-center font-bold">
+              <span className="text-xl font-black">∞</span>
             </div>
             <div>
-              <h3 className="font-display text-xl tracking-wider text-white uppercase leading-tight">
-                Daily Voice Credits
+              <h3 className="font-display text-2xl tracking-wider text-white uppercase leading-tight">
+                Unlimited Voice Mode
               </h3>
-              <p className="text-[11px] text-df-textMuted">Dream Fitness Studio Quota System</p>
+              <p className="text-[11px] text-df-textMuted font-mono">Dream Fitness Vercel Edition • Zero Caps</p>
             </div>
           </div>
           <button
@@ -33,57 +33,47 @@ export default function QuotaModal({ isOpen, onClose, quotaState }) {
           </button>
         </div>
 
-        {/* Quota Progress Card */}
+        {/* Unlimited Status Card */}
         <div className="my-5 p-4 rounded-xl bg-[#141414] border border-[#262626]">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-              Voice Replies Left Today
+              Voice Quota Status
             </span>
-            <span className="text-sm font-bold text-[#E10600] font-mono">
-              {remaining} / {max} CREDITS
+            <span className="text-xs font-bold text-emerald-400 flex items-center gap-1.5 uppercase font-mono">
+              <CheckCircle2 className="w-4 h-4" /> ACTIVE & UNLIMITED
             </span>
           </div>
 
-          {/* Progress Bar */}
           <div className="w-full h-2.5 bg-[#222222] rounded-full overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                isExhausted ? 'bg-[#990000]' : 'bg-[#E10600]'
-              }`}
-              style={{ width: `${percent}%` }}
-            />
+            <div className="h-full rounded-full bg-gradient-to-r from-[#E10600] to-orange-500 w-full animate-pulse" />
           </div>
 
-          {/* Countdown until reset */}
           <div className="flex items-center justify-between mt-3 text-xs text-zinc-400">
-            <span className="flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[#E10600]" />
-              <span>Automatic midnight reset in:</span>
-            </span>
-            <span className="font-mono font-bold text-white">
-              {countdown?.formattedFull || '0h 00m 00s'}
+            <span>Total Voice Responses Generated:</span>
+            <span className="font-mono font-bold text-white text-sm">
+              {totalGenerated || 0}
             </span>
           </div>
         </div>
 
-        {/* Rules & Benefits */}
-        <div className="space-y-3 text-xs text-zinc-300">
+        {/* Features & Benefits */}
+        <div className="space-y-3.5 text-xs text-zinc-300">
           <div className="flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <Sparkles className="w-4 h-4 text-[#E10600] shrink-0 mt-0.5" />
             <div>
-              <p className="font-semibold text-white">10 Free High-Fidelity Voice Replies Daily</p>
+              <p className="font-semibold text-white">100% Unrestricted Daily Voice</p>
               <p className="text-zinc-400 mt-0.5 leading-relaxed">
-                Synthesized at 44.1 kHz via Parler-TTS on ZeroGPU. Replaying already-synthesized responses is always free and uses zero credits.
+                Ask endless workout splits, form checks, and diet plans. The 10-credit daily cap has been removed so you can train without interruption.
               </p>
             </div>
           </div>
 
           <div className="flex items-start gap-2.5">
-            <Flame className="w-4 h-4 text-[#E10600] shrink-0 mt-0.5" />
+            <Server className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <div>
-              <p className="font-semibold text-white">Unlimited 100% Free Text Mode</p>
+              <p className="font-semibold text-white">ZeroGPU & Google Colab Backup Support</p>
               <p className="text-zinc-400 mt-0.5 leading-relaxed">
-                Even with 0 credits, enjoy unlimited conversations with all 10 coaches in English, தமிழ், and Tanglish.
+                Connects directly to Hugging Face ZeroGPU or your private Google Colab + Ngrok GPU instance via the ⚙️ Settings modal.
               </p>
             </div>
           </div>

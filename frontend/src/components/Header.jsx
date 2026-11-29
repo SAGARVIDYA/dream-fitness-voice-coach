@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, Zap, Clock, Menu, Settings, Trash2 } from 'lucide-react';
+import { Flame, Zap, Menu, Settings, Trash2, Infinity as InfinityIcon } from 'lucide-react';
 
 export default function Header({
   activeCoach,
@@ -9,8 +9,6 @@ export default function Header({
   onToggleSidebar,
   onClearChat,
 }) {
-  const { remaining, max, percent, isExhausted, countdown } = quotaState;
-
   return (
     <header className="h-16 px-4 sm:px-6 border-b border-[#222222] bg-[#0A0A0A]/95 backdrop-blur-md flex items-center justify-between sticky top-0 z-30 shrink-0">
       {/* Left: Brand & Mobile Sidebar Toggle */}
@@ -39,7 +37,7 @@ export default function Header({
             <div className="text-[11px] text-df-textMuted flex items-center gap-1.5 mt-0.5">
               <span className="font-semibold uppercase tracking-wider text-zinc-400">AI Voice Coach</span>
               <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-emerald-400 text-[10px] font-mono hidden md:inline">44.1 kHz • ZeroGPU</span>
+              <span className="text-emerald-400 text-[10px] font-mono hidden md:inline">44.1 kHz • Indic Parler-TTS</span>
             </div>
           </div>
         </div>
@@ -66,54 +64,32 @@ export default function Header({
         </div>
       )}
 
-      {/* Right: Live Quota Pill, Settings & Actions */}
+      {/* Right: Unlimited Voice Pill, Settings & Actions */}
       <div className="flex items-center gap-2 sm:gap-3">
-        {/* Prominent Live Quota Pill with Midnight Countdown */}
+        {/* Sleek Red & Black ∞ UNLIMITED VOICE Status Badge */}
         <button
           onClick={onOpenQuotaModal}
-          className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all transform active:scale-95 ${
-            isExhausted
-              ? 'bg-red-950/40 border-red-600/40 text-red-300 hover:bg-red-900/50 shadow-crimson-sm'
-              : 'bg-[#141414] border-[#E10600]/40 text-white hover:bg-[#1E1E1E] hover:border-[#E10600] shadow-crimson-sm'
-          }`}
-          title="Daily Free Voice Credits — Resets at Midnight"
+          className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#141414] border border-[#E10600]/60 hover:border-[#E10600] hover:bg-[#1E1E1E] text-white shadow-crimson-sm transition-all transform active:scale-95 group"
+          title="Unlimited Voice Mode Active — Zero daily caps"
         >
-          {isExhausted ? (
-            <>
-              <Clock className="w-4 h-4 text-red-400 shrink-0" />
-              <div className="flex flex-col text-left">
-                <span className="text-xs font-bold leading-tight flex items-center gap-1 text-red-300">
-                  0/{max} CREDITS
-                </span>
-                <span className="text-[9px] text-red-400/80 font-mono">
-                  Resets in {countdown?.formattedShort || 'midnight'}
-                </span>
-              </div>
-            </>
-          ) : (
-            <>
-              <Zap className="w-4 h-4 text-[#E10600] fill-[#E10600] shrink-0" />
-              <div className="flex flex-col text-left">
-                <span className="text-xs font-bold leading-tight tracking-wider uppercase text-zinc-200">
-                  <span className="text-[#E10600] font-extrabold">{remaining}</span>/{max} CREDITS
-                </span>
-                {/* Mini crimson progress track */}
-                <div className="w-16 h-1 bg-[#222222] rounded-full mt-0.5 overflow-hidden">
-                  <div
-                    className="h-full bg-[#E10600] rounded-full transition-all duration-500"
-                    style={{ width: `${percent}%` }}
-                  />
-                </div>
-              </div>
-            </>
-          )}
+          <div className="w-5 h-5 rounded-full bg-[#E10600]/20 border border-[#E10600] flex items-center justify-center text-[#E10600] group-hover:bg-[#E10600] group-hover:text-white transition-colors">
+            <span className="text-sm font-black leading-none -translate-y-px">∞</span>
+          </div>
+          <div className="flex flex-col text-left">
+            <span className="text-xs font-black tracking-wider uppercase text-zinc-100 flex items-center gap-1">
+              <span>UNLIMITED VOICE</span>
+            </span>
+            <span className="text-[9px] text-[#E10600] font-mono leading-none">
+              ZeroGPU • No Limits
+            </span>
+          </div>
         </button>
 
         {/* Backend Settings (⚙️) */}
         <button
           onClick={onOpenSettings}
-          className="p-2 rounded-lg bg-[#141414] hover:bg-[#202020] text-zinc-300 hover:text-white border border-[#2A2A2A] transition"
-          title="Backend Space & Model Settings"
+          className="p-2 rounded-lg bg-[#141414] hover:bg-[#202020] text-zinc-300 hover:text-white border border-[#2A2A2A] hover:border-[#E10600]/60 transition"
+          title="Backend Space & Google Colab GPU Settings"
         >
           <Settings className="w-4 h-4" />
         </button>

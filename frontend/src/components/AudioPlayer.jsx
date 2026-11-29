@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Play, Pause, Download, Volume2, RotateCcw } from 'lucide-react';
 
-export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
+export default function AudioPlayer({ audioUrl, coachName, autoPlay = true, onReplay }) {
   const audioRef = useRef(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -11,11 +11,20 @@ export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
 
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio) return;
+    if (!audio || !audioUrl) return;
 
     const handleLoadedMetadata = () => {
       setDuration(audio.duration || 0);
       setHasError(false);
+      if (autoPlay) {
+        audio.playbackRate = speed;
+        audio.play()
+          .then(() => setIsPlaying(true))
+          .catch((err) => {
+            console.log('[AudioPlayer] Autoplay prevented by browser, click play to listen:', err.message);
+            setIsPlaying(false);
+          });
+      }
     };
 
     const handleTimeUpdate = () => {
@@ -38,13 +47,18 @@ export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
     audio.addEventListener('ended', handleEnded);
     audio.addEventListener('error', handleError);
 
+    // If metadata was already loaded
+    if (audio.readyState >= 1) {
+      handleLoadedMetadata();
+    }
+
     return () => {
       audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
       audio.removeEventListener('timeupdate', handleTimeUpdate);
       audio.removeEventListener('ended', handleEnded);
       audio.removeEventListener('error', handleError);
     };
-  }, [audioUrl]);
+  }, [audioUrl, autoPlay]);
 
   const togglePlay = () => {
     if (!audioRef.current) return;
@@ -108,15 +122,19 @@ export default function AudioPlayer({ audioUrl, coachName, onReplay }) {
 
   return (
     <div className="mt-3 p-3 bg-[#111111] border border-[#2A2A2A] rounded-xl shadow-lg backdrop-blur-sm">
-      <audio ref={audioRef} src={audioUrl} preload="metadata" />
+      <audio ref={audioRef} src={audioUrl} preload="auto" />
 
       <div className="flex items-center gap-3">
         {/* Play / Pause Button with Crimson Glow */}
         <button
           onClick={togglePlay}
-          className="w-10 h-10 rounded-full bg-[#E10600] hover:bg-[#FF1A1A] text-white flex items-center justify-center shadow-crimson-sm transition-all transform active:scale-95 shrink-0"
-          title={isPlaying ? 'Pause' : 'Play voice response'}
-          aria-label={isPlaying ? 'Pause' : 'Play voice response'}
+          className={`w-10 h-10 rounded-full flex items-center justify-center shadow-crimson-sm transition-all transform active:scale-95 shrink-0 ${
+            isPlaying
+              ? 'bg-[#E10600] text-white ring-2 ring-[#E10600]/40 animate-pulse'
+              : 'bg-[#E10600] hover:bg-[#FF1A1A] text-white'
+          }`}
+          title={isPlaying ? 'Pause' : 'Play coach voice'}
+          aria-label={isPlaying ? 'Pause' : 'Play coach voice'}
         >
           {isPlaying ? <Pause className="w-5 h-5 fill-white" /> : <Play className="w-5 h-5 fill-white translate-x-0.5" />}
         </button>
