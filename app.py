@@ -24,10 +24,10 @@ def _patched_get_type(schema):
 
 _gc_utils.get_type = _patched_get_type
 
-# Hugging Face ZeroGPU decorator with local fallback
+# Hugging Face ZeroGPU decorator with local fallback (duration=30s to conserve quota)
 try:
     import spaces
-    gpu_decorator = spaces.GPU(duration=60)
+    gpu_decorator = spaces.GPU(duration=30)
 except (ImportError, AttributeError):
     def gpu_decorator(fn):
         return fn
