@@ -287,7 +287,15 @@ def get_coach_response(question: str, voice_id: str, lang: str, coach_name: str)
     Guarantees strict 10-14 word single-sentence format for ultra-fast single-pass TTS synthesis.
     """
     intent = classify_fitness_intent(question)
-    is_tamil = lang.lower() == "ta" or "ta" in voice_id.lower()
+    tanglish_cues = ["iniki", "iniku", "innaiku", "innaikku", "pannanum", "kuraiya", "koraiya", "thoppai", "kattanam", "enga irukku", "evlo"]
+    has_tanglish = any(cue in question.lower() for cue in tanglish_cues)
+    has_tamil_script = any("\u0B80" <= c <= "\u0BFF" for c in question)
+    is_tamil = (
+        lang.lower().startswith("ta")
+        or "ta" in voice_id.lower()
+        or has_tamil_script
+        or has_tanglish
+    )
 
     responses = RESPONSES_TA if is_tamil else RESPONSES_EN
     answer = responses.get(intent, responses["fallback"])

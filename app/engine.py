@@ -324,6 +324,30 @@ class TTSEngine:
             if segment.ndim > 1:
                 segment = segment.flatten()
 
+            # If a synthesized chunk is suspiciously short (< 0.4s for text > 10 chars), retry with temp=1.0
+            seg_duration = len(segment) / float(self.sampling_rate)
+            if seg_duration < 0.4 and len(chunk.strip()) > 10:
+                print(f"[TTSEngine] Warning: Synthesized chunk suspiciously short ({seg_duration:.2f}s). Retrying with temperature=1.0...")
+                with torch.inference_mode():
+                    gen_retry = self.model.generate(
+                        input_ids=d_enc.input_ids,
+                        attention_mask=d_enc.attention_mask,
+                        prompt_input_ids=p_enc.input_ids,
+                        prompt_attention_mask=p_enc.attention_mask,
+                        do_sample=True,
+                        temperature=1.0,
+                        min_new_tokens=48,
+                        max_new_tokens=2048,
+                        pad_token_id=1024,
+                        eos_token_id=1024,
+                    )
+                retry_seg = gen_retry.to(torch.float32).cpu().numpy().squeeze().astype(np.float32)
+                if retry_seg.ndim > 1:
+                    retry_seg = retry_seg.flatten()
+                if len(retry_seg) > len(segment):
+                    segment = retry_seg
+                del gen_retry
+
             audio_segments.append(segment)
             if chunk_idx < len(chunks) - 1:
                 audio_segments.append(silence_padding)
