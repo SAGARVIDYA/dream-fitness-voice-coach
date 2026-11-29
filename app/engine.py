@@ -115,8 +115,15 @@ class TTSEngine:
         # Load tokenizers from local verified copies
         desc_tok_path = "outputs/desc_tokenizer" if os.path.exists("outputs/desc_tokenizer") else "google/flan-t5-large"
         indic_tok_path = "outputs/indic_tokenizer" if os.path.exists("outputs/indic_tokenizer") else "ai4bharat/indic-parler-tts"
-        self.desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path)
-        self.prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path)
+        try:
+            self.desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path, use_fast=False)
+        except Exception:
+            self.desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path)
+
+        try:
+            self.prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, use_fast=False, legacy=True)
+        except Exception:
+            self.prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, legacy=True)
 
         # Zero <unk> validation assertion for Tamil script
         test_ta = "வாங்க ஆரம்பிக்கலாம்"

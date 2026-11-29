@@ -106,8 +106,15 @@ def _run_worker():
         if os.path.exists(os.path.join(model_path, "tokenizer.json"))
         else ("outputs/indic_tokenizer" if os.path.exists("outputs/indic_tokenizer") else "ai4bharat/indic-parler-tts")
     )
-    desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path)
-    prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path)
+    try:
+        desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path, use_fast=False)
+    except Exception:
+        desc_tokenizer = AutoTokenizer.from_pretrained(desc_tok_path)
+
+    try:
+        prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, use_fast=False, legacy=True)
+    except Exception:
+        prompt_tokenizer = AutoTokenizer.from_pretrained(indic_tok_path, legacy=True)
     print(f"[Worker] Tokenizers loaded from local storage (Prompt vocab: {prompt_tokenizer.vocab_size:,}).")
 
     # 5. Load Model with Safe Memory Configuration
