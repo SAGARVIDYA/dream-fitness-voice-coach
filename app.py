@@ -9,6 +9,19 @@ across 10 curated Indian English and Tamil personas.
 import os
 import tempfile
 import gradio as gr
+import gradio_client.utils as _gc_utils
+
+# Monkeypatch gradio_client.utils.get_type to handle boolean schemas (e.g. additionalProperties: true)
+_orig_get_type = _gc_utils.get_type
+
+
+def _patched_get_type(schema):
+    if isinstance(schema, bool):
+        return "Any"
+    return _orig_get_type(schema)
+
+
+_gc_utils.get_type = _patched_get_type
 
 # Hugging Face ZeroGPU decorator with local fallback
 try:
@@ -199,7 +212,4 @@ with gr.Blocks(title="Dream Fitness Voice Coach") as demo:
             )
 
 if __name__ == "__main__":
-    try:
-        demo.launch(show_api=True, ssr_mode=False)
-    except TypeError:
-        demo.launch(ssr_mode=False)
+    demo.launch()
