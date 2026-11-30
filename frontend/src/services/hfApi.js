@@ -106,21 +106,40 @@ export function resolveAudioUrl(audioObj, baseUrl = getSpaceUrl()) {
   }
 
   // 2. Object with url property
-  if (audioObj.url) {
+  if (audioObj.url && typeof audioObj.url === 'string') {
     if (audioObj.url.startsWith('blob:') || audioObj.url.startsWith('data:')) {
       return audioObj.url;
     }
-    try {
-      const u = new URL(audioObj.url);
-      if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '0.0.0.0') {
-        return `${cleanBase}${u.pathname}${u.search}`;
-      }
-    } catch (_) {}
-    return audioObj.url;
+    if (audioObj.url.startsWith('http://') || audioObj.url.startsWith('https://')) {
+      try {
+        const u = new URL(audioObj.url);
+        if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '0.0.0.0') {
+          return `${cleanBase}${u.pathname}${u.search}`;
+        }
+      } catch (_) {}
+      return audioObj.url;
+    }
+    const cleanUrlPath = audioObj.url.startsWith('/') ? audioObj.url : `/${audioObj.url}`;
+    if (cleanUrlPath.startsWith('/gradio_api/file=') || cleanUrlPath.startsWith('/file=')) {
+      return `${cleanBase}${cleanUrlPath}`;
+    }
+    return `${cleanBase}/gradio_api/file=${cleanUrlPath}`;
   }
 
   // 3. Object with path property
-  if (audioObj.path) {
+  if (audioObj.path && typeof audioObj.path === 'string') {
+    if (audioObj.path.startsWith('blob:') || audioObj.path.startsWith('data:')) {
+      return audioObj.path;
+    }
+    if (audioObj.path.startsWith('http://') || audioObj.path.startsWith('https://')) {
+      try {
+        const u = new URL(audioObj.path);
+        if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '0.0.0.0') {
+          return `${cleanBase}${u.pathname}${u.search}`;
+        }
+      } catch (_) {}
+      return audioObj.path;
+    }
     const p = audioObj.path.startsWith('/') ? audioObj.path : `/${audioObj.path}`;
     if (p.startsWith('/gradio_api/file=') || p.startsWith('/file=')) {
       return `${cleanBase}${p}`;
@@ -137,7 +156,7 @@ export function resolveAudioUrl(audioObj, baseUrl = getSpaceUrl()) {
 }
 
 /**
- * Fetches raw audio with Ngrok/Cloudflare bypass headers and converts to a browser Blob URL.
+ * Fetches raw audio with optional HF Bearer auth and CORS fallback, converting to a browser Blob URL.
  */
 export async function fetchAudioAsBlobUrl(rawAudioUrl, baseUrl = getSpaceUrl()) {
   if (!rawAudioUrl) return null;
@@ -147,40 +166,78 @@ export async function fetchAudioAsBlobUrl(rawAudioUrl, baseUrl = getSpaceUrl()) 
 
   const cleanBase = baseUrl.replace(/\/+$/, '');
   let targetUrl = resolveAudioUrl(rawAudioUrl, cleanBase);
+  if (!targetUrl) return null;
 
-  try {
-    const res = await fetch(targetUrl, {
-      headers: {
-        'ngrok-skip-browser-warning': 'true',
-        'bypass-tunnel-reminder': 'true',
-      },
-    });
+  const hfToken = getHfToken();
+  const defaultHeaders = {
+    'ngrok-skip-browser-warning': 'true',
+    'bypass-tunnel-reminder': 'true',
+  };
 
-    if (!res.ok) {
-      // Fallback for Gradio 4 where endpoint is /file= instead of /gradio_api/file=
-      if (res.status === 404 && targetUrl.includes('/gradio_api/file=')) {
-        const altUrl = targetUrl.replace('/gradio_api/file=', '/file=');
-        const altRes = await fetch(altUrl, {
-          headers: {
-            'ngrok-skip-browser-warning': 'true',
-            'bypass-tunnel-reminder': 'true',
-          },
-        });
-        if (altRes.ok) {
-          const blob = await altRes.blob();
-          return URL.createObjectURL(blob);
-        }
-      }
-      console.warn(`[hfApi] Audio fetch status ${res.status} for ${targetUrl}`);
-      return targetUrl;
+  let res = null;
+
+  // 1. Try with Authorization Bearer if token is configured
+  if (hfToken) {
+    try {
+      res = await fetch(targetUrl, {
+        headers: {
+          ...defaultHeaders,
+          'Authorization': `Bearer ${hfToken}`,
+        },
+      });
+    } catch (authErr) {
+      console.warn('[hfApi] Authenticated audio fetch failed (CORS/network), will retry unauthenticated:', authErr.message);
     }
-
-    const blob = await res.blob();
-    return URL.createObjectURL(blob);
-  } catch (err) {
-    console.warn('[hfApi] Error creating audio Blob, using target URL:', err.message);
-    return targetUrl;
   }
+
+  // 2. If authenticated fetch wasn't run or failed/blocked, retry unauthenticated
+  if (!res || !res.ok) {
+    try {
+      const retryRes = await fetch(targetUrl, {
+        headers: defaultHeaders,
+      });
+      if (retryRes.ok) {
+        res = retryRes;
+      } else if (!res) {
+        res = retryRes;
+      }
+    } catch (unauthErr) {
+      console.warn('[hfApi] Unauthenticated audio fetch failed:', unauthErr.message);
+    }
+  }
+
+  // 3. Fallback for Gradio 4 where endpoint is /file= instead of /gradio_api/file=
+  if ((!res || res.status === 404) && targetUrl.includes('/gradio_api/file=')) {
+    const altUrl = targetUrl.replace('/gradio_api/file=', '/file=');
+    try {
+      if (hfToken) {
+        const altAuthRes = await fetch(altUrl, {
+          headers: { ...defaultHeaders, 'Authorization': `Bearer ${hfToken}` },
+        });
+        if (altAuthRes.ok) res = altAuthRes;
+      }
+      if (!res || !res.ok) {
+        const altUnauthRes = await fetch(altUrl, { headers: defaultHeaders });
+        if (altUnauthRes.ok) res = altUnauthRes;
+      }
+    } catch (_) {}
+  }
+
+  if (res && res.ok) {
+    try {
+      const blob = await res.blob();
+      if (blob && blob.size > 0) {
+        const blobUrl = URL.createObjectURL(blob);
+        console.log(`[hfApi] Converted audio to Blob URL (${blob.size} bytes):`, blobUrl);
+        return blobUrl;
+      }
+    } catch (blobErr) {
+      console.warn('[hfApi] Error reading audio blob:', blobErr.message);
+    }
+  }
+
+  console.warn(`[hfApi] Audio blob conversion failed (status ${res ? res.status : 'network error'}), falling back to target URL:`, targetUrl);
+  return targetUrl;
 }
 
 /**
@@ -517,14 +574,18 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
     const audioObj = resultData[1];
     const statusMsg = resultData[2] || '';
 
+    console.log('[hfApi] Raw audioObj received from backend:', typeof audioObj, audioObj);
+    console.log('[hfApi] audioObj details - url:', audioObj?.url, 'path:', audioObj?.path);
+
     const spokenText = cleanSpokenText(rawDisplay) || question;
     const rawAudioUrl = resolveAudioUrl(audioObj, baseUrl);
 
-    // Convert to browser Blob URL for instant autoplay
+    // Convert to browser Blob URL for instant autoplay (with raw URL fallback)
     const blobUrl = rawAudioUrl ? await fetchAudioAsBlobUrl(rawAudioUrl, baseUrl) : null;
+    const finalAudioUrl = blobUrl || rawAudioUrl || null;
 
     let backendNotice = null;
-    if (!blobUrl && statusMsg && (statusMsg.toLowerCase().includes('error') || statusMsg.toLowerCase().includes('notice') || statusMsg.toLowerCase().includes('fail'))) {
+    if (!finalAudioUrl && statusMsg && (statusMsg.toLowerCase().includes('error') || statusMsg.toLowerCase().includes('notice') || statusMsg.toLowerCase().includes('fail'))) {
       backendNotice = `⚠️ ${statusMsg}`;
     }
 
@@ -532,8 +593,8 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
       success: true,
       text: spokenText,
       displayText: rawDisplay || `[${coach.name} — ${coach.role}]: ${spokenText}`,
-      audioUrl: blobUrl,
-      isVoice: Boolean(blobUrl),
+      audioUrl: finalAudioUrl,
+      isVoice: Boolean(finalAudioUrl),
       gpuCooling: false,
       statusMsg,
       backendError: backendNotice,
@@ -615,12 +676,17 @@ export async function synthesizeDirect({ text, coach, speed = 1.0 }) {
   if (resultData) {
     const audioObj = resultData[0];
     const statusMsg = resultData[1] || '';
+
+    console.log('[hfApi] Direct TTS audioObj received:', typeof audioObj, audioObj);
+    console.log('[hfApi] Direct TTS details - url:', audioObj?.url, 'path:', audioObj?.path);
+
     const rawAudioUrl = resolveAudioUrl(audioObj, baseUrl);
     const blobUrl = rawAudioUrl ? await fetchAudioAsBlobUrl(rawAudioUrl, baseUrl) : null;
+    const finalAudioUrl = blobUrl || rawAudioUrl || null;
 
     return {
-      success: Boolean(blobUrl),
-      audioUrl: blobUrl,
+      success: Boolean(finalAudioUrl),
+      audioUrl: finalAudioUrl,
       statusMsg,
     };
   }

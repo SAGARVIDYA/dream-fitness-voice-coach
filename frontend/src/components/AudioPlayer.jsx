@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Play, Pause, Download, Volume2, RotateCcw } from 'lucide-react';
+import { Play, Pause, Download, Volume2, RotateCcw, AlertCircle } from 'lucide-react';
 
 export default function AudioPlayer({ audioUrl, coachName, autoPlay = true, onReplay }) {
   const audioRef = useRef(null);
@@ -111,11 +111,25 @@ export default function AudioPlayer({ audioUrl, coachName, autoPlay = true, onRe
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  if (!audioUrl || hasError) {
+  if (!audioUrl) {
     return (
       <div className="flex items-center gap-2 text-xs text-zinc-400 bg-[#121212] border border-[#222222] rounded-lg p-2.5 mt-2">
         <Volume2 className="w-4 h-4 text-[#E10600] shrink-0" />
         <span>Text reply delivered (Voice audio cooling down)</span>
+      </div>
+    );
+  }
+
+  if (hasError) {
+    return (
+      <div className="flex items-center justify-between text-xs text-amber-300 bg-amber-950/20 border border-amber-800/40 rounded-lg p-2.5 mt-2">
+        <div className="flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>Audio loaded. Click link to play directly if playback was blocked.</span>
+        </div>
+        <a href={audioUrl} target="_blank" rel="noreferrer" className="text-zinc-200 hover:text-white underline text-[11px] font-mono shrink-0 ml-2">
+          ▶ Play File
+        </a>
       </div>
     );
   }
