@@ -77,6 +77,90 @@ export function resetSpaceUrl() {
 }
 
 /**
+ * Converts a data:audio/...;base64,... string or raw base64 string directly into a local browser Blob URL.
+ * Guarantees 100% reliable local in-memory audio playback without extra network or CORS hurdles.
+ */
+export function base64ToBlobUrl(base64DataUrl) {
+  if (!base64DataUrl || typeof base64DataUrl !== 'string') return null;
+  try {
+    let contentType = 'audio/wav';
+    let base64Data = base64DataUrl.trim();
+
+    if (base64Data.startsWith('data:')) {
+      const match = base64Data.match(/^data:([^;]+);base64,(.+)$/s);
+      if (match) {
+        contentType = match[1] || 'audio/wav';
+        base64Data = match[2].trim();
+      } else {
+        return null;
+      }
+    }
+
+    // Clean whitespace/newlines from base64 string
+    base64Data = base64Data.replace(/\s/g, '');
+
+    const binaryStr = atob(base64Data);
+    const len = binaryStr.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binaryStr.charCodeAt(i);
+    }
+
+    const blob = new Blob([bytes], { type: contentType });
+    if (blob.size > 0) {
+      const blobUrl = URL.createObjectURL(blob);
+      console.log(`[hfApi] Converted Base64 audio into 100% local Blob URL (${blob.size} bytes, type: ${contentType}):`, blobUrl);
+      return blobUrl;
+    }
+  } catch (err) {
+    console.warn('[hfApi] Error decoding Base64 audio into local Blob:', err.message);
+  }
+  return null;
+}
+
+/**
+ * Searches an array, object, or string to extract Base64 audio data URL (data:audio/...).
+ */
+export function extractBase64Audio(dataArr) {
+  if (!dataArr) return null;
+
+  // 1. Direct string
+  if (typeof dataArr === 'string') {
+    if (dataArr.startsWith('data:audio/')) return dataArr;
+    return null;
+  }
+
+  // 2. Array search (e.g. Gradio SSE data array)
+  if (Array.isArray(dataArr)) {
+    for (const item of dataArr) {
+      if (typeof item === 'string' && item.startsWith('data:audio/')) {
+        return item;
+      }
+      if (item && typeof item === 'object') {
+        if (typeof item.data === 'string' && item.data.startsWith('data:audio/')) {
+          return item.data;
+        }
+        if (typeof item.url === 'string' && item.url.startsWith('data:audio/')) {
+          return item.url;
+        }
+      }
+    }
+  }
+
+  // 3. Object search
+  if (typeof dataArr === 'object') {
+    if (typeof dataArr.data === 'string' && dataArr.data.startsWith('data:audio/')) {
+      return dataArr.data;
+    }
+    if (typeof dataArr.url === 'string' && dataArr.url.startsWith('data:audio/')) {
+      return dataArr.url;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Resolves a full playable URL from a Gradio file object or string path.
  * Rewrites any 127.0.0.1 / localhost / 0.0.0.0 hosts to the active public baseUrl.
  */
@@ -86,8 +170,12 @@ export function resolveAudioUrl(audioObj, baseUrl = getSpaceUrl()) {
 
   // 1. Direct string
   if (typeof audioObj === 'string') {
-    if (audioObj.startsWith('blob:') || audioObj.startsWith('data:')) {
+    if (audioObj.startsWith('blob:')) {
       return audioObj;
+    }
+    if (audioObj.startsWith('data:audio/')) {
+      const localBlob = base64ToBlobUrl(audioObj);
+      return localBlob || audioObj;
     }
     if (audioObj.startsWith('http://') || audioObj.startsWith('https://')) {
       try {
@@ -107,8 +195,12 @@ export function resolveAudioUrl(audioObj, baseUrl = getSpaceUrl()) {
 
   // 2. Object with url property
   if (audioObj.url && typeof audioObj.url === 'string') {
-    if (audioObj.url.startsWith('blob:') || audioObj.url.startsWith('data:')) {
+    if (audioObj.url.startsWith('blob:')) {
       return audioObj.url;
+    }
+    if (audioObj.url.startsWith('data:audio/')) {
+      const localBlob = base64ToBlobUrl(audioObj.url);
+      return localBlob || audioObj.url;
     }
     if (audioObj.url.startsWith('http://') || audioObj.url.startsWith('https://')) {
       try {
@@ -128,8 +220,12 @@ export function resolveAudioUrl(audioObj, baseUrl = getSpaceUrl()) {
 
   // 3. Object with path property
   if (audioObj.path && typeof audioObj.path === 'string') {
-    if (audioObj.path.startsWith('blob:') || audioObj.path.startsWith('data:')) {
+    if (audioObj.path.startsWith('blob:')) {
       return audioObj.path;
+    }
+    if (audioObj.path.startsWith('data:audio/')) {
+      const localBlob = base64ToBlobUrl(audioObj.path);
+      return localBlob || audioObj.path;
     }
     if (audioObj.path.startsWith('http://') || audioObj.path.startsWith('https://')) {
       try {
@@ -149,7 +245,8 @@ export function resolveAudioUrl(audioObj, baseUrl = getSpaceUrl()) {
 
   // 4. Object with base64 data
   if (audioObj.data && typeof audioObj.data === 'string' && audioObj.data.startsWith('data:')) {
-    return audioObj.data;
+    const localBlob = base64ToBlobUrl(audioObj.data);
+    return localBlob || audioObj.data;
   }
 
   return null;
@@ -579,11 +676,17 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
     console.log('[hfApi] audioObj details - url:', audioObj?.url, 'path:', audioObj?.path);
 
     const spokenText = cleanSpokenText(rawDisplay) || question;
-    const rawAudioUrl = resolveAudioUrl(audioObj, baseUrl);
 
-    // Convert to browser Blob URL for instant autoplay (with raw URL fallback)
-    const blobUrl = rawAudioUrl ? await fetchAudioAsBlobUrl(rawAudioUrl, baseUrl) : null;
-    const finalAudioUrl = blobUrl || rawAudioUrl || null;
+    // Priority 1: Check for direct Base64 audio payload in resultData (eliminates CORS / file fetch completely)
+    const b64Data = extractBase64Audio(resultData);
+    let finalAudioUrl = b64Data ? base64ToBlobUrl(b64Data) : null;
+
+    // Priority 2: Fallback to resolving and fetching audioObj file URL if Base64 wasn't returned
+    if (!finalAudioUrl) {
+      const rawAudioUrl = resolveAudioUrl(audioObj, baseUrl);
+      const blobUrl = rawAudioUrl ? await fetchAudioAsBlobUrl(rawAudioUrl, baseUrl) : null;
+      finalAudioUrl = blobUrl || rawAudioUrl || null;
+    }
 
     let backendNotice = null;
     if (!finalAudioUrl && statusMsg && (statusMsg.toLowerCase().includes('error') || statusMsg.toLowerCase().includes('notice') || statusMsg.toLowerCase().includes('fail'))) {
@@ -681,9 +784,16 @@ export async function synthesizeDirect({ text, coach, speed = 1.0 }) {
     console.log('[hfApi] Direct TTS audioObj received:', typeof audioObj, audioObj);
     console.log('[hfApi] Direct TTS details - url:', audioObj?.url, 'path:', audioObj?.path);
 
-    const rawAudioUrl = resolveAudioUrl(audioObj, baseUrl);
-    const blobUrl = rawAudioUrl ? await fetchAudioAsBlobUrl(rawAudioUrl, baseUrl) : null;
-    const finalAudioUrl = blobUrl || rawAudioUrl || null;
+    // Priority 1: Check for direct Base64 audio payload in resultData
+    const b64Data = extractBase64Audio(resultData);
+    let finalAudioUrl = b64Data ? base64ToBlobUrl(b64Data) : null;
+
+    // Priority 2: Fallback to resolving and fetching audioObj file URL
+    if (!finalAudioUrl) {
+      const rawAudioUrl = resolveAudioUrl(audioObj, baseUrl);
+      const blobUrl = rawAudioUrl ? await fetchAudioAsBlobUrl(rawAudioUrl, baseUrl) : null;
+      finalAudioUrl = blobUrl || rawAudioUrl || null;
+    }
 
     return {
       success: Boolean(finalAudioUrl),

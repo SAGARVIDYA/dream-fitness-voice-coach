@@ -6,6 +6,7 @@ Provides interactive voice coach Q&A and bilingual text-to-speech synthesis
 across 10 curated Indian English and Tamil personas.
 """
 
+import base64
 import os
 os.environ["USE_TF"] = "0"
 os.environ["USE_JAX"] = "0"
@@ -54,11 +55,11 @@ DEFAULT_VOICE = "mary_en"
 def generate_speech(text: str, voice_id: str, speed: float = 1.0):
     """Synthesizes speech from text using the selected voice persona."""
     if not text or not text.strip():
-        return None, "Please provide text to synthesize."
+        return None, "Please provide text to synthesize.", ""
 
     clean_text = re.sub(r"^\[.*?\]:\s*", "", text).strip()
     if not clean_text:
-        return None, "Please provide text to synthesize."
+        return None, "Please provide text to synthesize.", ""
 
     try:
         wav_bytes, duration_s, rtf, is_cached = tts_service.synthesize(
@@ -71,17 +72,18 @@ def generate_speech(text: str, voice_id: str, speed: float = 1.0):
             tmp.write(wav_bytes)
             tmp_path = tmp.name
 
+        b64_audio = f"data:audio/wav;base64,{base64.b64encode(wav_bytes).decode('ascii')}"
         status_msg = f"Generated {duration_s:.1f}s audio (RTF: {rtf:.2f}x, Cache: {'HIT' if is_cached else 'MISS'})"
-        return tmp_path, status_msg
+        return tmp_path, status_msg, b64_audio
     except Exception as e:
-        return None, f"Synthesis error: {str(e)}"
+        return None, f"Synthesis error: {str(e)}", ""
 
 
 @gpu_decorator
 def ask_coach_and_speak(question: str, voice_id: str, speed: float = 1.0):
     """Answers a fitness question and synthesizes the response in the coach's voice."""
     if not question or not question.strip():
-        return "Please ask a question for the coach.", None, "Please enter a question."
+        return "Please ask a question for the coach.", None, "Please enter a question.", ""
 
     # Look up coach profile to obtain language, name, and role
     vp = voice_manager.get_voice(voice_id) or voice_manager.resolve_voice(voice_id)
@@ -120,14 +122,15 @@ def ask_coach_and_speak(question: str, voice_id: str, speed: float = 1.0):
             tmp.write(wav_bytes)
             tmp_path = tmp.name
 
+        b64_audio = f"data:audio/wav;base64,{base64.b64encode(wav_bytes).decode('ascii')}"
         status_msg = f"Synthesized in {duration_s:.1f}s (Cache: {'HIT' if is_cached else 'MISS'})"
-        return display_text, tmp_path, status_msg
+        return display_text, tmp_path, status_msg, b64_audio
     except Exception as e_tts:
         import traceback
         traceback.print_exc()
         err_msg = f"Synthesis error: {str(e_tts)}"
         print(f"[ask_coach_and_speak] {err_msg}")
-        return display_text, None, err_msg
+        return display_text, None, err_msg, ""
 
 
 # Build Standalone Gradio UI
@@ -174,17 +177,18 @@ with gr.Blocks(title="Dream Fitness Voice Coach") as demo:
                         autoplay=True,
                     )
                     qa_status = gr.Markdown("")
+                    qa_output_b64 = gr.Textbox(visible=False, label="Base64 Audio")
 
             qa_btn.click(
                 fn=ask_coach_and_speak,
                 inputs=[qa_input, qa_voice, qa_speed],
-                outputs=[qa_output_text, qa_output_audio, qa_status],
+                outputs=[qa_output_text, qa_output_audio, qa_status, qa_output_b64],
                 api_name="ask_coach",
             )
             qa_input.submit(
                 fn=ask_coach_and_speak,
                 inputs=[qa_input, qa_voice, qa_speed],
-                outputs=[qa_output_text, qa_output_audio, qa_status],
+                outputs=[qa_output_text, qa_output_audio, qa_status, qa_output_b64],
                 api_name="ask_coach_submit",
             )
 
@@ -217,17 +221,18 @@ with gr.Blocks(title="Dream Fitness Voice Coach") as demo:
                         type="filepath",
                     )
                     tts_status = gr.Markdown("")
+                    tts_b64 = gr.Textbox(visible=False, label="Base64 Audio")
 
             tts_btn.click(
                 fn=generate_speech,
                 inputs=[tts_input, tts_voice, tts_speed],
-                outputs=[tts_audio, tts_status],
+                outputs=[tts_audio, tts_status, tts_b64],
                 api_name="synthesize_tts",
             )
             tts_input.submit(
                 fn=generate_speech,
                 inputs=[tts_input, tts_voice, tts_speed],
-                outputs=[tts_audio, tts_status],
+                outputs=[tts_audio, tts_status, tts_b64],
                 api_name="synthesize_tts_submit",
             )
 
