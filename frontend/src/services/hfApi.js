@@ -4,10 +4,11 @@
  * Production Client for Hugging Face Space (ZeroGPU) and Cloudflare/Colab/Ngrok Gradio backends.
  * Features:
  * - Uses Gradio 4/5 Queue API (POST /gradio_api/call/<fn> + SSE GET) required by ZeroGPU (@spaces.GPU).
- * - Multi-layer fallback: Queue API -> @gradio/client -> direct /run/predict.
+ * - Multi-layer fallback: @gradio/client -> Queue API SSE -> direct /run/predict.
  * - Rewrites internal localhost / 127.0.0.1 paths to the active backend URL.
  * - Fetches audio as a browser Blob (URL.createObjectURL) to bypass Ngrok/Cloudflare warning screens and CORS stalls.
  * - Surfaces exact backend error messages in chat bubble.
+ * - Optional Hugging Face Token support for increased/unlimited ZeroGPU quota.
  * - Instant cache invalidation when user updates backend URL in SettingsModal.
  */
 
@@ -26,8 +27,19 @@ export function getSpaceUrl() {
   return (import.meta.env.VITE_HF_SPACE_URL || DEFAULT_SPACE_URL).replace(/\/+$/, '');
 }
 
+export function getHfToken() {
+  if (typeof window !== 'undefined') {
+    const custom = localStorage.getItem('df_hf_token');
+    if (custom && custom.trim()) {
+      return custom.trim();
+    }
+  }
+  return import.meta.env.VITE_HF_TOKEN || '';
+}
+
 let cachedClient = null;
 let cachedClientUrl = null;
+let cachedClientToken = null;
 
 export function setSpaceUrl(url) {
   if (typeof window !== 'undefined') {
@@ -36,9 +48,22 @@ export function setSpaceUrl(url) {
     } else {
       localStorage.setItem('df_space_url', url.trim().replace(/\/+$/, ''));
     }
-    // Invalidate client cache immediately
     cachedClient = null;
     cachedClientUrl = null;
+    cachedClientToken = null;
+  }
+}
+
+export function setHfToken(token) {
+  if (typeof window !== 'undefined') {
+    if (!token || !token.trim()) {
+      localStorage.removeItem('df_hf_token');
+    } else {
+      localStorage.setItem('df_hf_token', token.trim());
+    }
+    cachedClient = null;
+    cachedClientUrl = null;
+    cachedClientToken = null;
   }
 }
 
@@ -47,6 +72,7 @@ export function resetSpaceUrl() {
     localStorage.removeItem('df_space_url');
     cachedClient = null;
     cachedClientUrl = null;
+    cachedClientToken = null;
   }
 }
 
@@ -161,11 +187,15 @@ export async function fetchAudioAsBlobUrl(rawAudioUrl, baseUrl = getSpaceUrl()) 
  * Get or connect Gradio Client
  */
 async function getGradioClient(baseUrl) {
-  if (cachedClient && cachedClientUrl === baseUrl) {
+  const currentToken = getHfToken();
+  if (cachedClient && cachedClientUrl === baseUrl && cachedClientToken === currentToken) {
     return cachedClient;
   }
 
   const options = {};
+  if (currentToken) {
+    options.hf_token = currentToken;
+  }
   if (baseUrl.includes('ngrok') || baseUrl.includes('trycloudflare')) {
     options.headers = {
       'ngrok-skip-browser-warning': 'true',
@@ -177,6 +207,7 @@ async function getGradioClient(baseUrl) {
     const client = await Client.connect(baseUrl, options);
     cachedClient = client;
     cachedClientUrl = baseUrl;
+    cachedClientToken = currentToken;
     return client;
   } catch (err) {
     console.warn(`[hfApi] Client.connect to ${baseUrl} failed:`, err.message);
@@ -194,6 +225,7 @@ async function getGradioClient(baseUrl) {
 export async function callGradioQueueApi(fnIdentifier, dataArray, baseUrl, timeoutMs = 60000) {
   const cleanBase = baseUrl.replace(/\/+$/, '');
   const cleanFn = String(fnIdentifier).replace(/^\/+/, '');
+  const hfToken = getHfToken();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -202,17 +234,22 @@ export async function callGradioQueueApi(fnIdentifier, dataArray, baseUrl, timeo
   let activePrefix = '/gradio_api/call';
   let postError = null;
 
+  const baseHeaders = {
+    'Content-Type': 'application/json',
+    'ngrok-skip-browser-warning': 'true',
+    'bypass-tunnel-reminder': 'true',
+  };
+  if (hfToken) {
+    baseHeaders['Authorization'] = `Bearer ${hfToken}`;
+  }
+
   try {
     for (const prefix of callPrefixes) {
       const postUrl = `${cleanBase}${prefix}/${cleanFn}`;
       try {
         const postRes = await fetch(postUrl, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'ngrok-skip-browser-warning': 'true',
-            'bypass-tunnel-reminder': 'true',
-          },
+          headers: baseHeaders,
           body: JSON.stringify({ data: dataArray }),
           signal: controller.signal,
         });
@@ -239,12 +276,17 @@ export async function callGradioQueueApi(fnIdentifier, dataArray, baseUrl, timeo
 
     // Connect to SSE stream
     const sseUrl = `${cleanBase}${activePrefix}/${cleanFn}/${eventId}`;
+    const sseHeaders = {
+      'Accept': 'text/event-stream',
+      'ngrok-skip-browser-warning': 'true',
+      'bypass-tunnel-reminder': 'true',
+    };
+    if (hfToken) {
+      sseHeaders['Authorization'] = `Bearer ${hfToken}`;
+    }
+
     const sseRes = await fetch(sseUrl, {
-      headers: {
-        'Accept': 'text/event-stream',
-        'ngrok-skip-browser-warning': 'true',
-        'bypass-tunnel-reminder': 'true',
-      },
+      headers: sseHeaders,
       signal: controller.signal,
     });
 
@@ -374,7 +416,7 @@ export function cleanSpokenText(raw) {
 
 /**
  * Primary Voice & Q&A Coach interaction function.
- * Attempts Queue API (ZeroGPU SSE) -> @gradio/client -> /run/predict.
+ * Attempts @gradio/client -> Queue API SSE -> /run/predict.
  */
 export async function askCoach({ question, coach, speed = 1.0, wantVoice = true }) {
   if (!wantVoice) {
@@ -397,33 +439,32 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
 
   console.log(`[hfApi] Calling Q&A backend at: ${baseUrl}`);
 
-  // Strategy 1: Primary Gradio 4/5 Queue API via SSE (/gradio_api/call/ask_coach)
+  // Strategy 1: @gradio/client predict
   try {
-    resultData = await callGradioQueueApi('ask_coach', inputPayload, baseUrl);
-  } catch (queueErr) {
-    lastError = queueErr;
-    console.warn('[hfApi] Gradio queue call failed, trying client:', queueErr.message);
-  }
-
-  // Strategy 2: @gradio/client predict
-  if (!resultData) {
-    try {
-      const client = await getGradioClient(baseUrl);
-      if (client) {
-        for (const ep of ['/ask_coach', 'ask_coach']) {
-          try {
-            const res = await client.predict(ep, inputPayload);
-            if (res && res.data) {
-              resultData = res.data;
-              break;
-            }
-          } catch (e) {
-            lastError = e;
+    const client = await getGradioClient(baseUrl);
+    if (client) {
+      for (const ep of ['/ask_coach', 'ask_coach']) {
+        try {
+          const res = await client.predict(ep, inputPayload);
+          if (res && res.data) {
+            resultData = res.data;
+            break;
           }
+        } catch (e) {
+          lastError = e;
         }
       }
-    } catch (clientErr) {
-      lastError = clientErr;
+    }
+  } catch (clientErr) {
+    lastError = clientErr;
+  }
+
+  // Strategy 2: Primary Gradio 4/5 Queue API via SSE (/gradio_api/call/ask_coach)
+  if (!resultData) {
+    try {
+      resultData = await callGradioQueueApi('ask_coach', inputPayload, baseUrl);
+    } catch (queueErr) {
+      lastError = queueErr;
     }
   }
 
@@ -467,11 +508,16 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
   }
 
   // If ALL strategies failed, surface exact error message
-  const errMessage = lastError?.message || 'Could not connect to voice backend';
-  console.warn('[hfApi] Backend call failed, using smart local fallback:', errMessage);
+  const rawMsg = lastError?.message || (typeof lastError === 'string' ? lastError : 'Could not connect to voice backend');
+  console.warn('[hfApi] Backend call failed, using smart local fallback:', rawMsg);
 
-  const isGpuCooling = /gpu|quota|cooling|503|504|timeout|abort|overload/i.test(errMessage);
+  const isGpuCooling = /gpu|quota|cooling|503|504|timeout|abort|overload|exceeded/i.test(rawMsg);
   const local = getLocalCoachReply(question, coach);
+
+  let userFriendlyError = rawMsg;
+  if (/quota exceeded/i.test(rawMsg)) {
+    userFriendlyError = 'ZeroGPU runs limit reached on Hugging Face. Add an HF Token in ⚙️ Settings or connect Google Colab.';
+  }
 
   return {
     success: true,
@@ -480,7 +526,7 @@ export async function askCoach({ question, coach, speed = 1.0, wantVoice = true 
     audioUrl: null,
     isVoice: false,
     gpuCooling: isGpuCooling,
-    backendError: `⚠️ Backend Error: ${errMessage}`,
+    backendError: `⚠️ Backend Error: ${userFriendlyError}`,
     source: 'local_fallback',
   };
 }
@@ -494,33 +540,32 @@ export async function synthesizeDirect({ text, coach, speed = 1.0 }) {
   let resultData = null;
   let lastError = null;
 
-  // Strategy 1: Primary Gradio 4/5 Queue API via SSE (/gradio_api/call/synthesize_tts)
+  // Strategy 1: Try @gradio/client
   try {
-    resultData = await callGradioQueueApi('synthesize_tts', inputPayload, baseUrl);
-  } catch (queueErr) {
-    lastError = queueErr;
-    console.warn('[hfApi] Gradio queue synthesis failed, trying client:', queueErr.message);
-  }
-
-  // Strategy 2: Try @gradio/client
-  if (!resultData) {
-    try {
-      const client = await getGradioClient(baseUrl);
-      if (client) {
-        for (const ep of ['/synthesize_tts', 'synthesize_tts']) {
-          try {
-            const res = await client.predict(ep, inputPayload);
-            if (res && res.data) {
-              resultData = res.data;
-              break;
-            }
-          } catch (e) {
-            lastError = e;
+    const client = await getGradioClient(baseUrl);
+    if (client) {
+      for (const ep of ['/synthesize_tts', 'synthesize_tts']) {
+        try {
+          const res = await client.predict(ep, inputPayload);
+          if (res && res.data) {
+            resultData = res.data;
+            break;
           }
+        } catch (e) {
+          lastError = e;
         }
       }
-    } catch (err) {
-      lastError = err;
+    }
+  } catch (err) {
+    lastError = err;
+  }
+
+  // Strategy 2: Primary Gradio 4/5 Queue API via SSE (/gradio_api/call/synthesize_tts)
+  if (!resultData) {
+    try {
+      resultData = await callGradioQueueApi('synthesize_tts', inputPayload, baseUrl);
+    } catch (queueErr) {
+      lastError = queueErr;
     }
   }
 

@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, X, Globe, CheckCircle2, AlertCircle, RefreshCw, Zap } from 'lucide-react';
-import { getSpaceUrl, setSpaceUrl, resetSpaceUrl, testSpaceConnection, DEFAULT_SPACE_URL } from '../services/hfApi';
+import { Settings, X, Globe, CheckCircle2, AlertCircle, RefreshCw, Zap, Key } from 'lucide-react';
+import { getSpaceUrl, setSpaceUrl, resetSpaceUrl, testSpaceConnection, DEFAULT_SPACE_URL, getHfToken, setHfToken } from '../services/hfApi';
 
 export function SettingsModal({ isOpen, onClose }) {
   const [currentUrl, setCurrentUrl] = useState('');
   const [inputUrl, setInputUrl] = useState('');
+  const [hfToken, setHfTokenState] = useState('');
   const [testStatus, setTestStatus] = useState(null); // 'testing' | 'success' | 'failed' | null
   const [testMessage, setTestMessage] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -14,6 +15,7 @@ export function SettingsModal({ isOpen, onClose }) {
       const active = getSpaceUrl();
       setCurrentUrl(active);
       setInputUrl(active);
+      setHfTokenState(getHfToken());
       setTestStatus(null);
       setTestMessage('');
       setSavedSuccess(false);
@@ -39,6 +41,7 @@ export function SettingsModal({ isOpen, onClose }) {
   const handleSave = () => {
     const target = inputUrl.trim();
     setSpaceUrl(target);
+    setHfToken(hfToken.trim());
     setCurrentUrl(getSpaceUrl());
     setSavedSuccess(true);
     setTimeout(() => {
@@ -49,6 +52,8 @@ export function SettingsModal({ isOpen, onClose }) {
 
   const handleReset = () => {
     resetSpaceUrl();
+    setHfToken('');
+    setHfTokenState('');
     const active = getSpaceUrl();
     setCurrentUrl(active);
     setInputUrl(active);
@@ -114,6 +119,29 @@ export function SettingsModal({ isOpen, onClose }) {
             </div>
             <p className="text-[11px] text-df-textMuted leading-relaxed">
               Supports Hugging Face Space, Google Colab (<code className="text-[#E10600]">.gradio.live</code> or <code className="text-[#E10600]">.ngrok-free.app</code>), or local <code className="text-zinc-300">http://localhost:7860</code>.
+            </p>
+          </div>
+
+          {/* Optional Hugging Face Access Token */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                Hugging Face Token <span className="text-[10px] text-zinc-500 font-normal lowercase">(optional)</span>
+              </label>
+              <span className="text-[10px] text-amber-400 font-medium">Bypasses ZeroGPU Quota</span>
+            </div>
+            <div className="relative">
+              <input
+                type="password"
+                value={hfToken}
+                onChange={(e) => setHfTokenState(e.target.value)}
+                placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxx"
+                className="w-full px-4 py-3 pl-10 text-sm font-mono bg-[#141414] border border-[#333333] rounded-lg text-white placeholder-zinc-600 focus:outline-none focus:border-[#E10600] focus:ring-1 focus:ring-[#E10600] transition-colors"
+              />
+              <Key className="w-4 h-4 text-df-textMuted absolute left-3.5 top-3.5" />
+            </div>
+            <p className="text-[11px] text-df-textMuted leading-relaxed">
+              Authenticate with your personal token from <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noreferrer" className="text-[#E10600] underline">hf.co/settings/tokens</a> for dedicated ZeroGPU quota.
             </p>
           </div>
 
