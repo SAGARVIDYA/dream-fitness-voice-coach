@@ -301,47 +301,74 @@ export async function callGradioQueueApi(fnIdentifier, dataArray, baseUrl, timeo
     let finalData = null;
     let streamError = null;
 
+    function processLine(rawLine) {
+      const line = rawLine.trim();
+      if (!line) {
+        currentEvent = 'message';
+        return;
+      }
+
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim();
+        if (currentEvent === 'error' && !streamError) {
+          streamError = 'ZeroGPU quota exceeded or server error encountered';
+        }
+      } else if (line.startsWith('data:')) {
+        const dataStr = line.slice(5).trim();
+
+        if (currentEvent === 'error') {
+          if (dataStr && dataStr !== 'null') {
+            try {
+              const parsed = JSON.parse(dataStr);
+              streamError = typeof parsed === 'string'
+                ? parsed
+                : (parsed.message || parsed.title || JSON.stringify(parsed));
+            } catch (_) {
+              streamError = dataStr;
+            }
+          } else if (!streamError) {
+            streamError = 'ZeroGPU quota exceeded or server error encountered';
+          }
+          return;
+        }
+
+        if (!dataStr || dataStr === 'null') return;
+
+        try {
+          const parsed = JSON.parse(dataStr);
+          if (currentEvent === 'complete') {
+            finalData = parsed;
+          } else if (currentEvent === 'generating') {
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              finalData = parsed;
+            }
+          } else if (!finalData && Array.isArray(parsed)) {
+            finalData = parsed;
+          }
+        } catch (_) {}
+      }
+    }
+
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        // Flush any remaining buffer so the final data: payload is never dropped
+        if (buffer && buffer.trim()) {
+          const trailingLines = buffer.split('\n');
+          for (const l of trailingLines) {
+            processLine(l);
+          }
+          buffer = '';
+        }
+        break;
+      }
 
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() || '';
 
       for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line) {
-          currentEvent = 'message';
-          continue;
-        }
-
-        if (line.startsWith('event:')) {
-          currentEvent = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
-          const dataStr = line.slice(5).trim();
-          if (!dataStr || dataStr === 'null') continue;
-
-          try {
-            const parsed = JSON.parse(dataStr);
-            if (currentEvent === 'complete') {
-              finalData = parsed;
-              break;
-            } else if (currentEvent === 'error') {
-              streamError = typeof parsed === 'string' ? parsed : (parsed.message || JSON.stringify(parsed));
-            } else if (currentEvent === 'generating') {
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                finalData = parsed;
-              }
-            } else if (!finalData && Array.isArray(parsed)) {
-              finalData = parsed;
-            }
-          } catch (_) {
-            if (currentEvent === 'error') {
-              streamError = dataStr;
-            }
-          }
-        }
+        processLine(rawLine);
       }
 
       if (currentEvent === 'complete' && finalData) {
@@ -352,8 +379,15 @@ export async function callGradioQueueApi(fnIdentifier, dataArray, baseUrl, timeo
       }
     }
 
+    if (streamError) {
+      throw new Error(streamError);
+    }
+
     if (!finalData) {
-      throw streamError ? new Error(streamError) : new Error('SSE stream ended without data');
+      if (currentEvent === 'error') {
+        throw new Error('ZeroGPU quota exceeded or server error encountered');
+      }
+      throw new Error('ZeroGPU quota exceeded or SSE stream ended without data. Try refreshing or connecting Colab in ⚙️ Settings.');
     }
 
     return finalData;
