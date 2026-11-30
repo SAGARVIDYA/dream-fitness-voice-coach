@@ -242,5 +242,8 @@ with gr.Blocks(title="Dream Fitness Voice Coach") as demo:
                 interactive=False,
             )
 
+# Enable Gradio queue with concurrency limit for Hugging Face ZeroGPU (@spaces.GPU)
+demo.queue(default_concurrency_limit=2)
+
 if __name__ == "__main__":
     demo.launch()
