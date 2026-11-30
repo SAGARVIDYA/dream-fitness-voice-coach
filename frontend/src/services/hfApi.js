@@ -157,6 +157,7 @@ export function resolveAudioUrl(audioObj, baseUrl = getSpaceUrl()) {
 
 /**
  * Fetches raw audio with optional HF Bearer auth and CORS fallback, converting to a browser Blob URL.
+ * If blob conversion throws any media exceptions, directly falls back to targetUrl for native HTML5 streaming.
  */
 export async function fetchAudioAsBlobUrl(rawAudioUrl, baseUrl = getSpaceUrl()) {
   if (!rawAudioUrl) return null;
@@ -165,78 +166,78 @@ export async function fetchAudioAsBlobUrl(rawAudioUrl, baseUrl = getSpaceUrl()) 
   }
 
   const cleanBase = baseUrl.replace(/\/+$/, '');
-  let targetUrl = resolveAudioUrl(rawAudioUrl, cleanBase);
+  const targetUrl = resolveAudioUrl(rawAudioUrl, cleanBase);
   if (!targetUrl) return null;
 
-  const hfToken = getHfToken();
-  const defaultHeaders = {
-    'ngrok-skip-browser-warning': 'true',
-    'bypass-tunnel-reminder': 'true',
-  };
+  try {
+    const hfToken = getHfToken();
+    const defaultHeaders = {
+      'ngrok-skip-browser-warning': 'true',
+      'bypass-tunnel-reminder': 'true',
+    };
 
-  let res = null;
+    let res = null;
 
-  // 1. Try with Authorization Bearer if token is configured
-  if (hfToken) {
-    try {
-      res = await fetch(targetUrl, {
-        headers: {
-          ...defaultHeaders,
-          'Authorization': `Bearer ${hfToken}`,
-        },
-      });
-    } catch (authErr) {
-      console.warn('[hfApi] Authenticated audio fetch failed (CORS/network), will retry unauthenticated:', authErr.message);
-    }
-  }
-
-  // 2. If authenticated fetch wasn't run or failed/blocked, retry unauthenticated
-  if (!res || !res.ok) {
-    try {
-      const retryRes = await fetch(targetUrl, {
-        headers: defaultHeaders,
-      });
-      if (retryRes.ok) {
-        res = retryRes;
-      } else if (!res) {
-        res = retryRes;
-      }
-    } catch (unauthErr) {
-      console.warn('[hfApi] Unauthenticated audio fetch failed:', unauthErr.message);
-    }
-  }
-
-  // 3. Fallback for Gradio 4 where endpoint is /file= instead of /gradio_api/file=
-  if ((!res || res.status === 404) && targetUrl.includes('/gradio_api/file=')) {
-    const altUrl = targetUrl.replace('/gradio_api/file=', '/file=');
-    try {
-      if (hfToken) {
-        const altAuthRes = await fetch(altUrl, {
-          headers: { ...defaultHeaders, 'Authorization': `Bearer ${hfToken}` },
+    // 1. Try with Authorization Bearer if token is configured
+    if (hfToken) {
+      try {
+        res = await fetch(targetUrl, {
+          headers: {
+            ...defaultHeaders,
+            'Authorization': `Bearer ${hfToken}`,
+          },
         });
-        if (altAuthRes.ok) res = altAuthRes;
+      } catch (authErr) {
+        console.warn('[hfApi] Authenticated audio fetch failed (CORS/network), will retry unauthenticated:', authErr.message);
       }
-      if (!res || !res.ok) {
-        const altUnauthRes = await fetch(altUrl, { headers: defaultHeaders });
-        if (altUnauthRes.ok) res = altUnauthRes;
-      }
-    } catch (_) {}
-  }
+    }
 
-  if (res && res.ok) {
-    try {
+    // 2. If authenticated fetch wasn't run or failed/blocked, retry unauthenticated
+    if (!res || !res.ok) {
+      try {
+        const retryRes = await fetch(targetUrl, {
+          headers: defaultHeaders,
+        });
+        if (retryRes.ok) {
+          res = retryRes;
+        } else if (!res) {
+          res = retryRes;
+        }
+      } catch (unauthErr) {
+        console.warn('[hfApi] Unauthenticated audio fetch failed:', unauthErr.message);
+      }
+    }
+
+    // 3. Fallback for Gradio 4 where endpoint is /file= instead of /gradio_api/file=
+    if ((!res || res.status === 404) && targetUrl.includes('/gradio_api/file=')) {
+      const altUrl = targetUrl.replace('/gradio_api/file=', '/file=');
+      try {
+        if (hfToken) {
+          const altAuthRes = await fetch(altUrl, {
+            headers: { ...defaultHeaders, 'Authorization': `Bearer ${hfToken}` },
+          });
+          if (altAuthRes.ok) res = altAuthRes;
+        }
+        if (!res || !res.ok) {
+          const altUnauthRes = await fetch(altUrl, { headers: defaultHeaders });
+          if (altUnauthRes.ok) res = altUnauthRes;
+        }
+      } catch (_) {}
+    }
+
+    if (res && res.ok) {
       const blob = await res.blob();
       if (blob && blob.size > 0) {
         const blobUrl = URL.createObjectURL(blob);
         console.log(`[hfApi] Converted audio to Blob URL (${blob.size} bytes):`, blobUrl);
         return blobUrl;
       }
-    } catch (blobErr) {
-      console.warn('[hfApi] Error reading audio blob:', blobErr.message);
     }
+  } catch (err) {
+    console.warn('[hfApi] Audio blob conversion exception, directly using raw URL for native streaming:', err.message);
   }
 
-  console.warn(`[hfApi] Audio blob conversion failed (status ${res ? res.status : 'network error'}), falling back to target URL:`, targetUrl);
+  console.log('[hfApi] Directly assigning verified raw audio URL for native streaming:', targetUrl);
   return targetUrl;
 }
 

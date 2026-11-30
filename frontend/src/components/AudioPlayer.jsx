@@ -111,6 +111,61 @@ export default function AudioPlayer({ audioUrl, coachName, autoPlay = true, onRe
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
+  const handleManualPlay = () => {
+    if (!audioUrl) return;
+    setHasError(false);
+
+    // 1. Try reloading the existing audio ref
+    const audio = audioRef.current;
+    if (audio) {
+      try {
+        audio.src = audioUrl;
+        audio.load();
+        audio.playbackRate = speed;
+        audio.play()
+          .then(() => {
+            setIsPlaying(true);
+            setHasError(false);
+          })
+          .catch((err) => {
+            console.warn('[AudioPlayer] Audio ref play failed, trying new Audio():', err.message);
+            playWithNewAudio();
+          });
+        return;
+      } catch (err) {
+        console.warn('[AudioPlayer] Error reloading audio element:', err);
+      }
+    }
+
+    playWithNewAudio();
+  };
+
+  const playWithNewAudio = () => {
+    try {
+      const fallbackAudio = new Audio(audioUrl);
+      fallbackAudio.playbackRate = speed;
+      fallbackAudio.play()
+        .then(() => {
+          setIsPlaying(true);
+          setHasError(false);
+          fallbackAudio.ontimeupdate = () => setCurrentTime(fallbackAudio.currentTime || 0);
+          fallbackAudio.onended = () => {
+            setIsPlaying(false);
+            setCurrentTime(0);
+          };
+          audioRef.current = fallbackAudio;
+        })
+        .catch((e) => {
+          console.error('[AudioPlayer] Force play fallback failed:', e.message);
+          setHasError(true);
+          setIsPlaying(false);
+        });
+    } catch (e) {
+      console.error('[AudioPlayer] New Audio() creation error:', e.message);
+      setHasError(true);
+    }
+  };
+
   if (!audioUrl) {
     return (
       <div className="flex items-center gap-2 text-xs text-zinc-400 bg-[#121212] border border-[#222222] rounded-lg p-2.5 mt-2">
@@ -122,14 +177,18 @@ export default function AudioPlayer({ audioUrl, coachName, autoPlay = true, onRe
 
   if (hasError) {
     return (
-      <div className="flex items-center justify-between text-xs text-amber-300 bg-amber-950/20 border border-amber-800/40 rounded-lg p-2.5 mt-2">
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-3 text-xs text-amber-300 bg-amber-950/20 border border-amber-800/40 rounded-lg p-2.5 mt-2">
+        <div className="flex items-center gap-2 min-w-0">
           <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-          <span>Audio loaded. Click link to play directly if playback was blocked.</span>
+          <span className="truncate">Browser blocked autoplay</span>
         </div>
-        <a href={audioUrl} target="_blank" rel="noreferrer" className="text-zinc-200 hover:text-white underline text-[11px] font-mono shrink-0 ml-2">
-          ▶ Play File
-        </a>
+        <button
+          type="button"
+          onClick={handleManualPlay}
+          className="px-3 py-1.5 rounded-lg bg-[#E10600] hover:bg-[#FF1A1A] text-white font-semibold text-xs transition-all shadow-crimson-sm shrink-0 flex items-center gap-1.5 active:scale-95 cursor-pointer"
+        >
+          <span>🔊 Force Play Inside Chat</span>
+        </button>
       </div>
     );
   }
