@@ -52,4 +52,3 @@ scratch/
 node_modules/
 dist/
 .vite/
-frontend/
